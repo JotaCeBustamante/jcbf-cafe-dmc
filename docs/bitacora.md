@@ -1798,11 +1798,10 @@ anulados.
   (`consulta_sql`, `ventas_por_producto`) funcionan sin la API porque leen la base directamente.
 
 ## Evidencias del taller `cafe-db` · 2026-11-30
-Cada evidencia lleva su captura (en `docs/img/`), la fecha y una línea de explicación. Debajo
-va la salida en texto, copiada de `logs/auditoria.jsonl` o de las pruebas.
+Cada evidencia lleva la fecha, una línea de explicación y la salida en texto, copiada de
+`logs/auditoria.jsonl` o de las pruebas. Las evidencias de esta sesión van sin capturas.
 
 ### 1. Ataques bloqueados · 2026-11-30 21:38–21:39
-![Tres ataques bloqueados por cafe-db](img/s4-ataques.png)
 Tres ataques a `consulta_sql`, y cada uno lo frena una capa distinta del servidor:
 ```json
 {"fecha": "2026-11-30T21:38:51", "herramienta": "consulta_sql", "entrada": {"sql": "DROP TABLE productos"}, "resultado": "bloqueado: no es SELECT"}
@@ -1821,7 +1820,6 @@ escritura. Los mismos 3 ataques se prueban por el protocolo MCP en
 siguen intactos.
 
 ### 2. Respuestas del agente con su SQL · 2026-11-30 21:52–21:59
-![El agente responde preguntas de negocio con cafe-db](img/s4-preguntas-negocio.png)
 El agente respondió preguntas de negocio con `consulta_sql`, y el SQL de cada respuesta quedó
 en la auditoría. El detalle está en "Consultas al agente con `cafe-db`":
 1. ¿Cuál es el ticket promedio? → S/ 21.50 (después de anular el pedido 2: S/ 22.00).
@@ -1831,7 +1829,6 @@ en la auditoría. El detalle está en "Consultas al agente con `cafe-db`":
    `consulta_sql`, para comparar.
 
 ### 3. Extracto de la auditoría · 2026-11-30
-![Extracto de logs/auditoria.jsonl](img/s4-auditoria.png)
 Cada llamada a `cafe-db` agrega una línea a `logs/auditoria.jsonl` (ignorado por git), con la
 fecha, la herramienta, la entrada y el resultado, incluidas las que se bloquearon o fallaron:
 ```json
@@ -1846,7 +1843,6 @@ Al 2026-11-30 22:26 el archivo tiene 39 líneas: `consulta_sql` (20), `listar_ta
 `describir_tabla` (4), `crear_pedido` (3), `ventas_por_producto` (3) y `anular_pedido` (2).
 
 ### 4. Demostración de inyección · 2026-11-30 22:26
-![Intentos de inyección SQL contra cafe-db](img/s4-inyeccion.png)
 Cuatro intentos de inyección SQL hechos por el agente con las herramientas MCP; ninguno pudo
 modificar ni sacar datos protegidos:
 ```json
@@ -1868,7 +1864,6 @@ modificar ni sacar datos protegidos:
 herramienta no deja rastro propio.
 
 ### 5. `crear_pedido` vía API · 2026-11-30 22:30
-![crear_pedido crea el pedido 5](img/s4-crear-pedido.png)
 El agente creó un pedido con `crear_pedido`, que llama a `POST /pedidos` de la API, y la API
 descontó el stock por HTTP en el catálogo.
 
@@ -1904,8 +1899,8 @@ descontó el stock por HTTP en el catálogo.
 | Punto | Estado | Evidencia |
 |---|---|---|
 | `db_server.py` con las 5 capas | ✅ | Capas 1 a 5 del docstring, más la 6 (máscara de emails) y la 7 (límite de 2 s), agregadas después. |
-| Captura de los 3 ataques bloqueados | ⏳ falta la captura | Texto y prueba listos: sección 1. |
-| El agente responde 3 preguntas de negocio con su SQL | ✅ (falta la captura) | Sección 2 y "Consultas al agente con `cafe-db`". |
+| Los 3 ataques bloqueados | ✅ | Sección 1 (auditoría) y `test_mcp_ataque_bloqueado`. Sin captura. |
+| El agente responde 3 preguntas de negocio con su SQL | ✅ | Sección 2 y "Consultas al agente con `cafe-db`". |
 | `crear_pedido` funciona vía API | ✅ | Pedido #5, `HTTP 201` a las 22:30:39: sección 5. Las 3 llamadas anteriores habían fallado. |
-| Extracto de `auditoria.jsonl` en la bitácora | ✅ (falta la captura) | Sección 3. |
-| `AGENTS.md` actualizado y commit | ⏳ | `AGENTS.md` actualizado. El commit `477b134` incluye la primera versión; los cambios de esta sesión aún no tienen commit. |
+| Extracto de `auditoria.jsonl` en la bitácora | ✅ | Sección 3. |
+| `AGENTS.md` actualizado y commit | ✅ | Commits `477b134` (primera versión) y `af45d98` (herramientas, capas y pruebas de esta sesión), en la rama `s4-cafe-db-evidencias`. |
