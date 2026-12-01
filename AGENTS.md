@@ -92,3 +92,6 @@ El catálogo corre como servicio propio ([ADR-0003](docs/adr/0003-separar-catalo
   en `docs/notas/` con `guardar_nota` (no sobrescribe ni escribe en otra carpeta).
 - Probar sin agente: `poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py`
 - Regenerar configuración: `poetry run python scripts/configurar_mcp.py`
+
+- cafe-db: consultas SELECT (máx. 50 filas), esquema en esquema://cafe,
+  crear_pedido vía API (requiere uvicorn). Todo queda en logs/auditoria.jsonl.
