@@ -10,3 +10,5 @@ logs/
 .gemini/
 .codex/
 .agents/mcp_config.json
+# Herramientas locales (Node portable para MCP Inspector)
+.tools/

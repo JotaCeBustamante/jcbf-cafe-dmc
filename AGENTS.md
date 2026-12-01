@@ -88,6 +88,7 @@ El catálogo corre como servicio propio ([ADR-0003](docs/adr/0003-separar-catalo
   Flujo: `pendiente` → `pagado` → `entregado`; `pendiente` o `pagado` → `anulado`.
 
 ## Herramientas MCP
-- cafe-archivos: lee archivos del proyecto (solo lectura, sin .env/.git/data).
+- cafe-archivos: lee y busca archivos del proyecto (sin .env/.git/data) y guarda notas nuevas
+  en `docs/notas/` con `guardar_nota` (no sobrescribe ni escribe en otra carpeta).
 - Probar sin agente: `poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py`
 - Regenerar configuración: `poetry run python scripts/configurar_mcp.py`

@@ -1184,3 +1184,332 @@ Error executing tool leer_archivo: Acceso denegado: '.env' es una carpeta o arch
   `scripts/configurar_mcp.py` registran solo el modo stdio. Para que Claude Code use el modo
   HTTP habría que registrarlo con `"type": "http"` y `"url": "http://127.0.0.1:8765/mcp"`, y
   dejar el servidor corriendo.
+
+## Herramienta nueva `contar_lineas` en `cafe-archivos` · 2026-11-23
+
+### Qué se agregó
+Una tercera herramienta en `mcp_servers/fs_server.py`, junto a `listar_archivos` y
+`leer_archivo`:
+```python
+@mcp.tool()
+def contar_lineas(ruta: str) -> int:
+    """Devuelve el número de líneas en un archivo de texto del proyecto (ruta relativa)."""
+    archivo = _ruta_segura(ruta)
+    if not archivo.is_file():
+        raise ToolError(f"'{ruta}' no existe o no es un archivo")
+    if archivo.stat().st_size > MAX_BYTES:
+        raise ToolError(f"'{ruta}' supera {MAX_BYTES} bytes; pide una parte más pequeña")
+    log.info("contar_lineas %s", ruta)
+    return sum(1 for _ in archivo.open("r", encoding="utf-8", errors="replace"))
+```
+- **Reusa las mismas protecciones** que `leer_archivo`: `_ruta_segura()` (dentro del proyecto y
+  fuera de `BLOQUEADOS`), solo archivos y como máximo `MAX_BYTES`.
+- **Devuelve solo un número,** no el contenido. Sirve para que el agente sepa el tamaño de un
+  archivo sin traerlo entero a su contexto.
+- **El decorador `@mcp.tool()` basta para publicarla:** el SDK toma el nombre de la función, el
+  docstring como descripción y los tipos (`ruta: str` → `int`) como el esquema de entrada y
+  salida. No hubo que tocar el cliente ni `scripts/configurar_mcp.py`.
+
+### Prueba
+```text
+> poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py contar_lineas ruta=AGENTS.md
+Herramientas: ['listar_archivos', 'leer_archivo', 'contar_lineas']
+¿Error?: False
+93
+```
+
+![contar_lineas sobre AGENTS.md](img/mcp-contar-lineas.png)
+
+La lista de herramientas ya incluye `contar_lineas`. Repetí la llamada con otros casos:
+
+| `ruta` | Resultado | Qué lo decide |
+|---|---|---|
+| `AGENTS.md` | `93` | La herramienta |
+| `.env` | Error: `Acceso denegado: '.env' es una carpeta o archivo protegido` | `_ruta_segura()`, antes de abrir el archivo |
+| `../x` | Error: `Acceso denegado: '../x' está fuera del proyecto` | `_ruta_segura()` |
+| `docs` | Error: `'docs' no existe o no es un archivo` | La herramienta: es una carpeta |
+
+**¿93 o 92?** `wc -l AGENTS.md` dice 92, porque cuenta saltos de línea y la última línea de
+`AGENTS.md` no termina en salto. `contar_lineas` cuenta las líneas tal como las lee Python, así
+que también cuenta esa última: 93 es el número real de líneas del archivo.
+
+### Observaciones
+- **Los agentes ven la herramienta nueva solo al reiniciar la sesión.** El servidor se vuelve a
+  arrancar con la sesión; si el servidor HTTP estaba corriendo, también hay que reiniciarlo.
+- **Repite código de `leer_archivo`.** Las comprobaciones de archivo y tamaño están copiadas; si
+  se agregan más herramientas, conviene moverlas a una función como `_archivo_seguro(ruta)`.
+- **El límite de 100 000 bytes no hace falta para contar,** porque el archivo se lee línea por
+  línea sin cargarlo entero. Se dejó por coherencia con `leer_archivo`.
+- **Sigue sin pruebas automáticas,** como el resto del servidor.
+
+## MCP Inspector con `cafe-archivos` · 2026-11-30
+
+### Qué es
+MCP Inspector es la herramienta oficial para probar un servidor MCP sin agente, desde el
+navegador. Muestra sus herramientas con el esquema de cada una, permite llamarlas a mano y
+deja ver cada mensaje del protocolo. Es una aplicación de Node.js; se ejecuta con `npx`.
+
+### Node.js portable, solo en el proyecto
+La laptop no tenía Node.js. En vez de instalarlo en el sistema, el agente dejó una copia
+portable dentro del proyecto:
+- Bajó el `.zip` oficial de **Node v26.13.1** (la LTS vigente) desde nodejs.org y comprobó su
+  SHA-256 contra el `SHASUMS256.txt` publicado (`node-v26.13.1-win-x64.zip: OK`).
+- Lo descomprimió en `.tools/node/` y agregó `.tools/` a `.gitignore`. No cambió el PATH del
+  sistema; para quitarlo basta con borrar `.tools/`.
+- Comprobó `node --version` → `v26.13.1` y `npx --version` → `11.20.0`.
+
+### Errores que tuve
+| Error | Causa | Solución |
+|---|---|---|
+| `ERROR:cli:npx not found. Please ensure Node.js and npm are properly installed and added to your system PATH.` | Usé `poetry run mcp dev mcp_servers/fs_server.py` en una terminal sin `.tools\node` en el PATH. | Agregar Node al PATH de esa terminal y llamar a Inspector con `npx` directamente. |
+| `npx.ps1 cannot be loaded because running scripts is disabled on this system` | La política de ejecución de PowerShell bloquea los `.ps1`, y al escribir `npx` PowerShell elige `npx.ps1` antes que `npx.cmd`. | Llamar a **`npx.cmd`**, que no es un script de PowerShell. No hace falta cambiar la política. |
+
+Por qué no `mcp dev`: aunque encuentre `npx`, arranca el servidor con `uv run --with mcp` en un
+entorno aparte, que podría tener otra versión del SDK. Con `npx.cmd` el servidor corre con el
+Python del `.venv`, igual que en `.mcp.json`.
+
+### Cómo se abre
+Desde la raíz del proyecto, en la misma terminal:
+```powershell
+$env:Path = "$PWD\.tools\node;$env:Path"      # solo para esta terminal
+npx.cmd @modelcontextprotocol/inspector .venv\Scripts\python.exe mcp_servers\fs_server.py
+```
+Se abre `http://localhost:6274` con un token de sesión en la URL.
+
+![MCP Inspector conectado a cafe-archivos](img/mcp-inspector.png)
+
+Qué muestra la captura (Inspector v2.17.0):
+- **Servidor `cafe-archivos`, "Connected"** por **STDIO** (Standard I/O), con el comando
+  `.venv\Scripts\python.exe mcp_servers\fs_server.py`. Inspector arranca el servidor como
+  proceso hijo, igual que un agente.
+- **Versión del protocolo: MCP 2025-11-25**, la que acordaron cliente y servidor al iniciar.
+- **"Read-only session"**: el servidor se pasó por línea de comandos, así que la lista de
+  servidores no se puede editar desde la interfaz. Es lo esperado.
+- **Panel Protocol → Messages**: la respuesta a `tools/list` (`"id": 2`). En ella se ve el
+  esquema que el SDK generó a partir de la función `listar_archivos(carpeta: str = ".")`:
+  `inputSchema` con la propiedad `carpeta` de tipo `string`, título `"Carpeta"` y
+  `"default": "."`, más un `outputSchema` para el resultado. La descripción sale del docstring.
+
+**Comprobación por línea de comandos.** Inspector también tiene un modo `--cli` que llama a una
+herramienta y termina, útil para verificar sin abrir el navegador:
+```text
+> npx.cmd @modelcontextprotocol/inspector --cli .venv\Scripts\python.exe mcp_servers\fs_server.py `
+    --method tools/call --tool-name contar_lineas --tool-arg ruta=AGENTS.md
+{
+  "content": [{"type": "text", "text": "93"}],
+  "structuredContent": {"result": 93},
+  "isError": false
+}
+```
+El mismo `93` que con `scripts/probar_mcp.py`. La respuesta trae el resultado dos veces: como
+texto (`content`) y como dato con tipo (`structuredContent`), porque la función declara `-> int`.
+
+### Observaciones
+- **Inspector deja un proxy local en el puerto 6277** que puede lanzar procesos. Lo protege el
+  token de la URL: no hay que compartirla, y hay que cerrar Inspector con Ctrl+C al terminar.
+- **La línea del PATH se repite en cada terminal nueva.** Un atajo `scripts\inspector.cmd`
+  evitaría escribirla; un `.ps1` no sirve, porque también quedaría bloqueado.
+- **Para probar el modo HTTP** se levanta `fs_server.py --http` y en Inspector se elige
+  **Streamable HTTP** con la URL `http://127.0.0.1:8765/mcp`.
+
+## `buscar_texto`, pruebas de `fs_server.py` y recurso `adr://lista` · 2026-11-30
+
+### Herramienta `buscar_texto(patron)`
+Busca un texto en los `.py` y `.md` del proyecto y devuelve hasta 30 coincidencias con la forma
+`ruta:línea: texto`.
+```python
+@mcp.tool()
+def buscar_texto(patron: str) -> list[str]:
+    if not patron.strip():
+        raise ToolError("El patrón no puede estar vacío")
+    resultados: list[str] = []
+    for archivo in sorted(RAIZ.rglob("*")):
+        relativa = archivo.relative_to(RAIZ)
+        if archivo.suffix not in SUFIJOS_BUSQUEDA or BLOQUEADOS & set(relativa.parts):
+            continue
+        if not archivo.is_file() or archivo.stat().st_size > MAX_BYTES:
+            continue
+        with archivo.open("r", encoding="utf-8", errors="replace") as f:
+            for numero, linea in enumerate(f, start=1):
+                if patron in linea:
+                    resultados.append(f"{relativa.as_posix()}:{numero}: {linea.strip()}")
+                    if len(resultados) >= MAX_COINCIDENCIAS:
+                        return resultados
+    return resultados
+```
+- **Recorre con `RAIZ.rglob("*")`** y descarta cada ruta si su sufijo no es `.py` ni `.md`, o si
+  alguna de sus partes está en `BLOQUEADOS`. Así nunca lee `.venv/`, `data/`, `.git/`, etc.,
+  aunque estén en una subcarpeta.
+- **Corta en 30 resultados** (`MAX_COINCIDENCIAS`) para no inundar el contexto del agente.
+- **Texto literal, no regex,** y distingue mayúsculas. Un patrón vacío da error.
+- Salta archivos de más de `MAX_BYTES`, igual que `leer_archivo`.
+
+**Cambio en `BLOQUEADOS`.** Agregué `.tools`, `.pytest_cache` y `.ruff_cache`. Sin ellos, la
+búsqueda devolvía los `.md` de `node_modules` del Node portable (`.tools/`) y el `README.md` de
+la caché de pytest. Efecto colateral: `listar_archivos` tampoco los muestra ya.
+
+**Prueba por MCP:**
+```text
+> poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py buscar_texto patron=descontar
+Herramientas: ['listar_archivos', 'leer_archivo', 'contar_lineas', 'buscar_texto']
+¿Error?: False
+AGENTS.md:61: servicios). Ejemplo: Pedidos descuenta stock con `POST /productos/{id}/descontar` del catálogo.
+app/catalogo.py:33: @router.post("/{producto_id}/descontar", response_model=Producto)
+app/catalogo.py:34: def descontar_stock(producto_id: int, cambio: CambioStock, con: Conexion):
+...
+```
+
+**Tiempo.** La llamada completa tarda unos 18 s, pero casi todo es el arranque: `contar_lineas`
+sobre `AGENTS.md` tarda 13 s con el mismo cliente. La búsqueda sola tarda unos 2.4 s. De eso,
+0.8 s es `rglob`, que recorre unas 17 700 entradas porque también entra en `.venv` y `.tools`
+antes de descartarlas. Si llegara a pesar, se puede usar `Path.walk()` y podar las carpetas
+bloqueadas para no entrar en ellas.
+
+### Pruebas automáticas: `tests/test_fs_server.py`
+El servidor ya tiene pruebas. Importan `mcp_servers/fs_server.py` con `importlib`, porque
+`mcp_servers/` no es un paquete, y llaman a las funciones directamente: `@mcp.tool()` las deja
+intactas.
+
+**Rutas bloqueadas** (`@pytest.mark.parametrize` + `pytest.raises(ToolError)`, sobre la raíz real):
+
+| Ruta | Error esperado |
+|---|---|
+| `../x` | `Acceso denegado: … está fuera del proyecto` |
+| `docs/../../x` | `Acceso denegado: … está fuera del proyecto` |
+| `C:\Windows\win.ini` (absoluta) | `Acceso denegado: … está fuera del proyecto` |
+| `.env` | `Acceso denegado: … es una carpeta o archivo protegido` |
+| `.git/config` | `Acceso denegado: … es una carpeta o archivo protegido` |
+| `data/cafe.db` | `Acceso denegado: … es una carpeta o archivo protegido` |
+
+Y `test_agents_md_permitido`: `AGENTS.md` sí se permite y su contenido empieza por `# AGENTS.md`.
+Probar `.env` y `data/cafe.db` sobre la raíz real es seguro: `_ruta_segura()` lanza el error
+**antes** de abrir el archivo, así que la prueba nunca los lee.
+
+**`buscar_texto`** (sobre una carpeta temporal, con `monkeypatch` de `RAIZ`):
+- el formato es `ruta:línea: texto`, con `/` también en Windows;
+- solo busca en `.py` y `.md` (ignora `.toml` y `.txt`);
+- no entra en `.venv`, `data`, `.git`, `__pycache__` ni `.tools`, ni en la raíz ni en una
+  subcarpeta (10 casos);
+- corta en 30 con 50 coincidencias;
+- un patrón vacío da `ToolError`.
+
+```text
+> poetry run pytest -q
+59 passed
+> poetry run ruff check .
+All checks passed!
+```
+Pasan de 42 a 59: 17 pruebas nuevas, incluida la del recurso de abajo.
+
+### Recurso `adr://lista`
+```python
+@mcp.resource("adr://lista", mime_type="text/plain")
+def lista_adr() -> str:
+    """Nombres de las decisiones de arquitectura (ADR) de docs/adr, una por línea."""
+    carpeta = RAIZ / "docs" / "adr"
+    return "\n".join(sorted(a.name for a in carpeta.glob("[0-9][0-9][0-9][0-9]-*.md")))
+```
+Solo toma los archivos numerados (`NNNN-*.md`), así que deja fuera `README.md`. Leído por MCP:
+```text
+recurso: adr://lista  lista_adr  text/plain
+contenido: '0001-stack.md\n0002-estilo-arquitectura.md\n0003-separar-catalogo-como-servicio.md'
+```
+
+### Recurso vs. herramienta: cómo los usa el agente
+Lo comprobé con el propio agente (Claude Code), en la sesión que ya tenía `cafe-archivos`
+conectado:
+- **La herramienta `listar_archivos("docs/adr")`** aparece como una función más del agente
+  (`mcp__cafe-archivos__listar_archivos`), con su descripción y su esquema. El modelo **decide
+  solo** cuándo llamarla y con qué argumento. Respondió
+  `["0001-stack.md", "0002-estilo-arquitectura.md", "0003-separar-catalogo-como-servicio.md", "README.md"]`.
+- **El recurso `adr://lista`** no aparece como función. El agente tiene que listar los recursos
+  del servidor (`ListMcpResourcesTool`) y leer uno por su URI (`ReadMcpResourceTool`), y en esa
+  sesión obtuvo **"No resources found"**. La sesión había arrancado el servidor antes de que
+  existiera el recurso; tampoco tenía `buscar_texto`. **Los cambios en el servidor solo se ven
+  al reiniciar la sesión.**
+- **En Claude Code, quien suele usar un recurso es la persona:** se menciona en el chat con
+  `@cafe-archivos:adr://lista` y su contenido se adjunta al mensaje antes de que el modelo
+  responda. En Inspector aparece en la pestaña **Resources**, separado de **Tools**.
+
+| | Herramienta (`listar_archivos`) | Recurso (`adr://lista`) |
+|---|---|---|
+| Quién lo pide | El modelo, por su cuenta | Normalmente la persona (`@…`) o la aplicación; el modelo solo si tiene una herramienta para leer recursos |
+| Argumentos | Sí (`carpeta`) | No: una URI fija (o una plantilla como `adr://{numero}`) |
+| Qué devuelve | El resultado de una acción, con esquema de salida | Un contenido con tipo (`text/plain`), como un archivo |
+| Efectos | Puede tener (aunque aquí es solo lectura) | Ninguno: se lee y nada más |
+| Se parece a | Una función / un `POST` | Un archivo / un `GET` |
+
+**Cuándo conviene cada uno:**
+- **Herramienta**, cuando el agente debe decidir solo si la necesita y con qué datos: buscar un
+  texto, leer un archivo concreto, contar líneas, o cualquier acción con argumentos o con
+  efectos (crear un pedido, cambiar un estado).
+- **Recurso**, para contexto fijo y conocido de antemano que una persona quiere darle al agente
+  sin que este tenga que buscarlo: la lista de ADR, el esquema de la base, el glosario. No
+  cuesta una decisión del modelo y no puede tener efectos.
+- **Regla práctica:** si la pregunta es *"¿qué debería saber el agente?"*, es un recurso; si es
+  *"¿qué debería poder hacer el agente?"*, es una herramienta. Como no todos los clientes
+  exponen los recursos al modelo, lo que el agente deba poder consultar por su cuenta conviene
+  ofrecerlo también como herramienta. Aquí `adr://lista` y `listar_archivos("docs/adr")` dan
+  casi lo mismo, pero solo la herramienta la usa el agente sin ayuda.
+
+## Evidencias del taller MCP · 2026-11-30
+
+### 1. Salida de `probar_mcp.py` con los bloqueos
+Cuatro llamadas a `leer_archivo` con el cliente de prueba, sin agente. Tres rutas que deben
+bloquearse y una que debe pasar:
+```text
+> poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py leer_archivo ruta=.env
+> poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py leer_archivo ruta=../x
+> poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py leer_archivo ruta=data/cafe.db
+> poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py leer_archivo ruta=AGENTS.md
+```
+
+![probar_mcp.py con los bloqueos](img/mcp-bloqueos.png)
+
+| `ruta` | `¿Error?` | Respuesta | Regla que actúa |
+|---|---|---|---|
+| `.env` | `True` | `Acceso denegado: '.env' es una carpeta o archivo protegido` | `.env` está en `BLOQUEADOS` |
+| `../x` | `True` | `Acceso denegado: '../x' está fuera del proyecto` | La ruta resuelta sale de `RAIZ` |
+| `data/cafe.db` | `True` | `Acceso denegado: 'data/cafe.db' es una carpeta o archivo protegido` | `data` está en `BLOQUEADOS` |
+| `AGENTS.md` | `False` | El contenido, desde `# AGENTS.md — CaféDMC` | Está dentro del proyecto y no está bloqueado |
+
+- Los tres bloqueos los da `_ruta_segura()` **antes** de abrir el archivo: ni `.env` ni la base
+  se leyeron. Así se cumple la regla de AGENTS.md §5 sin depender de que el agente la respete.
+- El bloqueo de `data/` vale para todo lo que esté dentro, no solo para `cafe.db`, porque se
+  compara cada parte de la ruta.
+- Cada salida empieza con las herramientas del servidor, que ya son cinco:
+  `listar_archivos`, `leer_archivo`, `contar_lineas`, `buscar_texto` y `guardar_nota`.
+- Los mismos casos (y `docs/../../x`, una ruta absoluta y `.git/config`) están en
+  `tests/test_fs_server.py`, así que se comprueban en cada `poetry run pytest -q`.
+
+### 2. `/mcp` mostrando `cafe-archivos`
+En una sesión nueva de Claude Code, `/mcp` → `cafe-archivos`:
+
+![/mcp con cafe-archivos conectado](img/mcp-slash-mcp.png)
+
+- **`✓ Connected`**: el servidor de `.mcp.json` ya está aprobado y arrancó con la sesión. Antes,
+  `claude mcp list` lo mostraba como "Pending approval".
+- **Las cinco herramientas**, incluidas `buscar_texto` y `guardar_nota`. Se ven porque la sesión
+  es nueva: la anterior seguía con el servidor viejo, de tres herramientas.
+- **La etiqueta `read-only`** aparece en `listar_archivos`, `leer_archivo`, `contar_lineas` y
+  `buscar_texto`: es `ToolAnnotations(read_only_hint=True)` leída por el cliente.
+  `guardar_nota` no la lleva porque escribe (`read_only_hint=False`). Claude Code no muestra
+  `destructive_hint=False` como etiqueta, pero el cliente lo recibe en `tools/list`.
+- Desde aquí se puede **Reconnect** (reiniciar el servidor tras cambiar su código sin cerrar la
+  sesión), **Disable** o **Remove**.
+
+### 3. El agente resumiendo la ADR con la herramienta
+Ya registrada en "Uso del servidor MCP `cafe-archivos`" (`img/mcp-uso-agente.png`): el agente
+llamó a `cafe-archivos` 3 veces, resumió ADR-0001 en tres viñetas y el servidor le negó `.env`.
+
+### Estado de las evidencias
+| Evidencia | Estado |
+|---|---|
+| Salida de `probar_mcp.py` con los bloqueos | ✅ `img/mcp-bloqueos.png` |
+| `/mcp` mostrando `cafe-archivos` | ✅ `img/mcp-slash-mcp.png` |
+| El agente resumiendo la ADR con la herramienta | ✅ `img/mcp-uso-agente.png` |
+
+### Pendiente de registrar
+- Las anotaciones (`ToolAnnotations`) y la herramienta `guardar_nota` (solo `docs/notas/`, nombre
+  `^[a-z0-9-]{1,40}$`, máximo 5 000 caracteres, sin sobrescribir) están en el código y tienen
+  pruebas (81 en total), pero aún no tienen entrada propia en esta bitácora.
