@@ -93,5 +93,7 @@ El catálogo corre como servicio propio ([ADR-0003](docs/adr/0003-separar-catalo
 - Probar sin agente: `poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py`
 - Regenerar configuración: `poetry run python scripts/configurar_mcp.py`
 
-- cafe-db: consultas SELECT (máx. 50 filas), esquema en esquema://cafe,
-  crear_pedido vía API (requiere uvicorn). Todo queda en logs/auditoria.jsonl.
+- cafe-db: consultas SELECT (máx. 50 filas), `ventas_por_producto` (nombre, unidades e
+  ingresos, sin anulados), esquema en esquema://cafe,
+  crear_pedido y anular_pedido (motivo de 10+ caracteres) vía API (requiere uvicorn).
+  consulta_sql enmascara los emails. Todo queda en logs/auditoria.jsonl.

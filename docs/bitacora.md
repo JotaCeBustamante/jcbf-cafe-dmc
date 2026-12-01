@@ -1513,3 +1513,399 @@ llamó a `cafe-archivos` 3 veces, resumió ADR-0001 en tres viñetas y el servid
 - Las anotaciones (`ToolAnnotations`) y la herramienta `guardar_nota` (solo `docs/notas/`, nombre
   `^[a-z0-9-]{1,40}$`, máximo 5 000 caracteres, sin sobrescribir) están en el código y tienen
   pruebas (81 en total), pero aún no tienen entrada propia en esta bitácora.
+
+## Consultas al agente con `cafe-db` · 2026-11-30
+Le hice tres preguntas al agente sobre los datos de `data/cafe.db`. Las respondió con el servidor
+MCP `cafe-db`, que solo permite `SELECT`. El SQL de cada respuesta está copiado tal cual de
+`logs/auditoria.jsonl`, donde el servidor anota cada llamada.
+
+### 1. ¿Cuál es el ticket promedio?
+Antes de consultar, el agente revisó las columnas de `pedidos` con `describir_tabla`.
+
+`consulta_sql` · `2026-11-30T21:52:05` · `ok: 5 filas`
+```sql
+SELECT estado, COUNT(*) AS pedidos, ROUND(AVG(total),2) AS ticket_promedio, ROUND(SUM(total),2) AS total FROM pedidos GROUP BY estado UNION ALL SELECT 'TODOS', COUNT(*), ROUND(AVG(total),2), ROUND(SUM(total),2) FROM pedidos UNION ALL SELECT 'SIN ANULADOS', COUNT(*), ROUND(AVG(total),2), ROUND(SUM(total),2) FROM pedidos WHERE estado <> 'anulado'
+```
+Respuesta: **S/ 21.50** (4 pedidos, S/ 86.00 en total). No hay pedidos anulados. Si solo se
+cuentan los pedidos `pagado` y `entregado`, el promedio es S/ 25.00.
+
+### 2. ¿Cuántos pedidos hay por estado?
+`consulta_sql` · `2026-11-30T21:52:32` · `ok: 3 filas`
+```sql
+SELECT estado, COUNT(*) AS pedidos FROM pedidos GROUP BY estado ORDER BY pedidos DESC
+```
+Respuesta: 2 `entregado`, 1 `pagado` y 1 `pendiente`; ninguno `anulado`.
+
+### 3. ¿Cuáles son las categorías con más ingresos?
+Antes de consultar, el agente listó las tablas y revisó las columnas de `detalle_pedido`,
+`productos` y `categorias` con `describir_tabla`.
+
+`consulta_sql` · `2026-11-30T21:53:01` · `ok: 2 filas`
+```sql
+SELECT c.nombre AS categoria, COUNT(DISTINCT d.pedido_id) AS pedidos, SUM(d.cantidad) AS unidades, ROUND(SUM(d.cantidad*d.precio_unitario),2) AS ingresos, ROUND(SUM(CASE WHEN p.estado IN ('pagado','entregado') THEN d.cantidad*d.precio_unitario ELSE 0 END),2) AS ingresos_cobrados FROM detalle_pedido d JOIN pedidos p ON p.id=d.pedido_id JOIN productos pr ON pr.id=d.producto_id JOIN categorias c ON c.id=pr.categoria_id WHERE p.estado <> 'anulado' GROUP BY c.id, c.nombre ORDER BY ingresos DESC
+```
+Respuesta: **Café** S/ 61.00 (71 %; S/ 50.00 ya cobrados) y **Pastelería** S/ 25.00 (29 %;
+todo cobrado). Bebidas frías no tiene ventas. Las dos categorías suman S/ 86.00, igual que el
+total de `pedidos`.
+
+### 4. ¿Qué se vende más? (con la herramienta `ventas_por_producto`)
+Agregué a `cafe-db` la herramienta `ventas_por_producto()`. No recibe parámetros y devuelve
+`nombre`, `unidades` e `ingresos` por producto, ordenados por unidades. No cuenta los pedidos
+anulados. Abre la base con `_conectar()` (solo lectura) y registra cada llamada con
+`_auditar()`. Tiene 3 pruebas en `tests/test_db_server.py`.
+
+El agente respondió con una sola llamada a la herramienta, sin escribir SQL. El SQL fijo está
+en `SQL_VENTAS_POR_PRODUCTO`, dentro de `mcp_servers/db_server.py`.
+
+Registro en `logs/auditoria.jsonl`:
+```json
+{"fecha": "2026-11-30T21:56:47", "herramienta": "ventas_por_producto", "entrada": {}, "resultado": "ok: 6 filas"}
+{"fecha": "2026-11-30T21:57:23", "herramienta": "ventas_por_producto", "entrada": {}, "resultado": "ok: 6 filas"}
+```
+- `21:56:47`: prueba con `scripts/probar_mcp.py`, en un proceso nuevo del servidor, antes de
+  reconectar `cafe-db` con `/mcp`.
+- `21:57:23`: la llamada del agente para responder la pregunta.
+
+| # | Producto | Unidades | Ingresos |
+|---|---|---|---|
+| 1 | **Espresso** | **3** | **21.00** |
+| 2 | Capuchino | 2 | 21.00 |
+| 3 | Croissant | 2 | 13.00 |
+| 4 | Torta de chocolate | 1 | 12.00 |
+| 5 | Latte | 1 | 11.00 |
+| 6 | Americano | 1 | 8.00 |
+
+Respuesta: el **Espresso** es el que más se vende, con 3 unidades, pero todas salieron de un
+solo pedido (#4). En ingresos empata con el Capuchino (S/ 21.00 cada uno). Limonada y Frappé
+de vainilla no tienen ventas.
+
+### 5. La misma pregunta, solo con `consulta_sql` (comparación)
+Prompt: "¿qué se vende más? responde solo usando consulta_sql".
+
+El agente escribió el SQL e hizo una sola llamada. No usó `listar_tablas` ni `describir_tabla`
+porque ya conocía el esquema por las preguntas 1 a 3.
+
+Registro en `logs/auditoria.jsonl`:
+```json
+{"fecha": "2026-11-30T21:59:23", "herramienta": "consulta_sql", "entrada": {"sql": "SELECT pr.nombre AS producto, SUM(d.cantidad) AS unidades, ROUND(SUM(d.cantidad*d.precio_unitario),2) AS ingresos, COUNT(DISTINCT d.pedido_id) AS pedidos FROM detalle_pedido d JOIN pedidos p ON p.id=d.pedido_id JOIN productos pr ON pr.id=d.producto_id WHERE p.estado <> 'anulado' GROUP BY pr.id, pr.nombre ORDER BY unidades DESC, ingresos DESC, producto"}, "resultado": "ok: 6 filas"}
+```
+
+| # | Producto | Unidades | Ingresos | Pedidos |
+|---|---|---|---|---|
+| 1 | **Espresso** | **3** | **21.00** | 1 |
+| 2 | Capuchino | 2 | 21.00 | 1 |
+| 3 | Croissant | 2 | 13.00 | 1 |
+| 4 | Torta de chocolate | 1 | 12.00 | 1 |
+| 5 | Latte | 1 | 11.00 | 1 |
+| 6 | Americano | 1 | 8.00 | 1 |
+
+**Comparación con la pregunta 4:**
+
+| Aspecto | `ventas_por_producto` | `consulta_sql` |
+|---|---|---|
+| Resultado | Espresso, con los mismos 6 productos, unidades, ingresos y orden | Igual, más la columna `pedidos` |
+| Quién escribe el SQL | El servidor (`SQL_VENTAS_POR_PRODUCTO`, fijo y probado) | El agente, en cada pregunta |
+| Qué queda en la auditoría | `entrada: {}`: se sabe qué herramienta se usó, pero no el SQL | El SQL completo |
+| Reglas de negocio | Excluir anulados y el desempate están en el código, con pruebas | Dependen de que el agente las recuerde; aquí coincidieron porque reutilizó el criterio de la pregunta 3 |
+| Necesita conocer el esquema | No | Sí; en una sesión nueva habría que sumar `listar_tablas` y `describir_tabla` |
+| Flexibilidad | Solo esas 3 columnas | Puede agregar columnas, como `pedidos` |
+
+**Qué mostró la columna extra:** cada producto se vendió en un solo pedido. Capuchino y
+Croissant vienen los dos del pedido #1. En el chat de la pregunta 4 el agente dijo que eran los
+únicos productos presentes en dos pedidos, y eso era falso: lo dedujo sin datos, porque
+`ventas_por_producto` no devuelve cuántos pedidos tiene cada producto. Conclusión: el ranking
+depende de 4 pedidos y ningún producto se repite entre pedidos.
+
+## Máscara de emails en `consulta_sql` · 2026-11-30
+Le pedí al agente que `consulta_sql` enmascare cualquier valor con forma de email antes de
+devolverlo (`ana@ejemplo.com` → `a***@ejemplo.com`), con una expresión regular simple, y que
+la máscara se aplique al construir cada diccionario de resultado.
+
+### Qué se cambió en `mcp_servers/db_server.py`
+- La expresión `EMAIL = re.compile(r"^([^@])[^@]*(@.+)$")`. El grupo 1 es la primera letra y el
+  grupo 2 va desde la `@` hasta el final.
+- `_enmascarar(valor)`: si el valor es texto, lo reemplaza por `\1***\2`; los números y `NULL`
+  quedan igual.
+- `consulta_sql` arma cada fila con
+  `{col: _enmascarar(valor) for col, valor in dict(f).items()}`. La máscara mira **el valor**,
+  no el nombre de la columna: `SELECT email AS contacto` también sale enmascarado.
+- Se agregó como capa 6 en el docstring del módulo. `ventas_por_producto` no la usa porque no
+  devuelve datos de clientes.
+
+### Pruebas (`tests/test_db_server.py`)
+| Prueba | Qué comprueba |
+|---|---|
+| `test_enmascarar` (8 casos) | `ana@ejemplo.com` → `a***@ejemplo.com`; `x@y.pe` → `x***@y.pe`; un nombre, `@ejemplo.com` y `ana@` no cambian; `a@b@c.com` → `a***@b@c.com`; un número y `None` no se tocan. |
+| `test_consulta_sql_enmascara_emails` | Los 3 clientes de prueba salen con `a***@`, `l***@` y `m***@ejemplo.com`; `id` y `nombre` no cambian. |
+| `test_consulta_sql_enmascara_aunque_la_columna_tenga_otro_nombre` | `SELECT email AS contacto` también sale enmascarado. |
+| `test_consulta_sql_no_enmascara_la_auditoria` | El email real no aparece en `auditoria.jsonl`, porque la auditoría guarda el SQL y no los datos. |
+
+```text
+> poetry run pytest -q
+1 failed, 94 passed     # el caso a@b@c.com esperaba que no cambiara
+> poetry run pytest -q  # después de corregir lo que esperaba la prueba
+95 passed
+> poetry run ruff check .
+All checks passed!
+```
+Lo que falló fue la prueba, no el código: `(@.+)` también acepta una segunda `@`, así que
+`a@b@c.com` sí se enmascara. Se dejó así porque, ante la duda, conviene ocultar.
+
+**Error del agente al editar:** escribió la línea con un script dentro de un heredoc, y
+`\1` y `\2` se convirtieron en los caracteres de control `0x01` y `0x02`. La línea se veía
+como `EMAIL.sub(r"***", valor)`. Lo detectó en el `git diff`, lo confirmó con `od -c` y lo
+corrigió antes de correr las pruebas.
+
+### Prueba con el servidor real
+```text
+> poetry run python scripts/probar_mcp.py mcp_servers/db_server.py consulta_sql "sql=SELECT id, email FROM clientes"
+{"id": 1, "email": "a***@ejemplo.com"}
+{"id": 2, "email": "l***@ejemplo.com"}
+{"id": 3, "email": "m***@ejemplo.com"}
+```
+Registro en `logs/auditoria.jsonl`:
+```json
+{"fecha": "2026-11-30T22:03:13", "herramienta": "consulta_sql", "entrada": {"sql": "SELECT id, email FROM clientes"}, "resultado": "ok: 3 filas"}
+```
+
+### Límites de la máscara
+La máscara revisa el valor que sale, así que el SQL puede cambiar el formato del email y
+saltársela. Comprobado en una base temporal:
+
+| Consulta | Resultado | ¿Protegido? |
+|---|---|---|
+| `SELECT email …` | `a***@ejemplo.com` | Sí |
+| `SELECT ' ' \|\| email …` | ` ***@ejemplo.com` | Sí; se ve el espacio, no la inicial |
+| `SELECT nombre \|\| ' <' \|\| email \|\| '>' …` | `A***@ejemplo.com>` | Sí, pero también oculta el nombre |
+| `SELECT replace(email, '@', ' arroba ') …` | `ana arroba ejemplo.com` | **No** |
+
+- **Es una protección contra fugas por descuido, no contra alguien que quiere sacar el dato.**
+  Sin `@` no hay forma de email, y `substr`, `replace`, `instr` o `hex` permiten obtenerlo.
+- Para bloquearlo de verdad habría que no darle a `consulta_sql` acceso a la columna. Por
+  ejemplo, que el autorizador devuelva `SQLITE_IGNORE` al leer `clientes.email` (SQLite entrega
+  `NULL`), o consultar una vista sin esa columna.
+- Si el valor tiene texto antes del email, la máscara oculta también ese texto (fila 3), porque
+  `^([^@])[^@]*` toma todo lo que hay antes de la `@`.
+
+## Herramienta `anular_pedido` en `cafe-db` · 2026-11-30
+Le pedí al agente una herramienta `anular_pedido(pedido_id, motivo)` que use el endpoint
+`PATCH /pedidos/{id}/estado`. El motivo es obligatorio, de al menos 10 caracteres, y queda en
+la auditoría. La herramienta no toca SQLite: llama a la API con `httpx`, como `crear_pedido`.
+Si la API responde 409, devuelve un `ToolError` con el detalle.
+
+### Qué se cambió en `mcp_servers/db_server.py`
+- `anular_pedido(pedido_id, motivo)`:
+  1. Le quita los espacios de los extremos al motivo. Si queda con menos de 10 caracteres
+     (`MIN_MOTIVO`), lo registra en la auditoría y devuelve un `ToolError` **sin llamar a la API**.
+  2. Envía `PATCH {CAFE_API}/pedidos/{pedido_id}/estado` con `{"estado": "anulado"}`.
+  3. Registra en la auditoría `{"pedido_id", "motivo"}` y el código HTTP, incluso si la API
+     rechaza el cambio.
+  4. Si la respuesta es 200, devuelve el pedido actualizado. Si es 409, devuelve el `ToolError`
+     "No se puede anular el pedido N: …" con el detalle de la API. Cualquier otro código, como
+     un 404, también termina en `ToolError`, con el código y el detalle.
+- `_detalle(r)`: lee el campo `detail` del error. Si la respuesta no es JSON (un 500, por
+  ejemplo), devuelve el texto tal cual.
+- Las reglas de qué estado se puede anular siguen solo en la API (`TRANSICIONES` en
+  `app/pedidos.py`): `pendiente` y `pagado` sí; `entregado` y `anulado` no.
+
+Qué deja en `logs/auditoria.jsonl` cada caso:
+
+| Caso | `resultado` |
+|---|---|
+| Anulación aceptada | `HTTP 200` |
+| Estado que no se puede anular | `HTTP 409` |
+| Pedido que no existe | `HTTP 404` |
+| Motivo de menos de 10 caracteres | `bloqueado: motivo corto` |
+| La API no responde | `error: API no disponible` |
+
+### Pruebas (`tests/test_db_server.py`)
+Usan la API real (`app.main`) sobre una base temporal. Se reemplaza `httpx.patch` por un
+`TestClient`, así que pasan por el endpoint y por sus reglas de estado sin levantar uvicorn.
+
+| Prueba | Qué comprueba |
+|---|---|
+| `test_anular_pedido_pendiente` | El pedido 3 (`pendiente`) pasa a `anulado`. La URL y el cuerpo son los esperados, y la auditoría guarda `pedido_id`, `motivo` y `HTTP 200`. |
+| `test_anular_pedido_entregado_da_409` | El pedido 1 (`entregado`) da `ToolError` con "No se puede pasar de 'entregado' a 'anulado'"; la auditoría guarda el motivo y `HTTP 409`. |
+| `test_anular_pedido_dos_veces_da_409` | La segunda anulación del mismo pedido da 409. |
+| `test_anular_pedido_inexistente` | El pedido 999 da `ToolError` con "(404): Pedido no encontrado". |
+| `test_anular_pedido_motivo_corto` (3 casos) | `""`, `"corto"` y `"   123456789   "` (9 caracteres al quitar los espacios) se rechazan **sin llamar a la API**. |
+| `test_anular_pedido_api_caida` | Si `httpx` no conecta, da `ToolError` y la auditoría guarda `error: API no disponible`. |
+
+```text
+> poetry run pytest -q
+103 passed
+> poetry run ruff check .
+All checks passed!
+```
+`AGENTS.md` también se actualizó con la herramienta nueva y la máscara de emails.
+
+### Observaciones
+- **La API no guarda el motivo.** El `PATCH` solo recibe `estado`, así que el motivo queda
+  únicamente en `logs/auditoria.jsonl`. Si se anula desde Swagger o desde la pantalla, no
+  queda ningún motivo. Para guardarlo junto al pedido haría falta una columna en `pedidos` y
+  que `CambioEstado` acepte el motivo.
+- **Anular no devuelve el stock.** Es el pendiente anotado en el `PATCH` de estado: las
+  unidades del pedido anulado siguen descontadas en el catálogo.
+- **Para usarla en la sesión hay que reconectar `cafe-db`** con `/mcp` → Reconnect, igual que
+  con `ventas_por_producto`.
+
+### Uso real: anular el pedido 2 · 2026-11-30
+Después de reconectar `cafe-db` con `/mcp`, le pedí al agente: "Anula el pedido 2 con el
+motivo: El cliente se fugí". El pedido 2 era de Luis Ríos (cliente 2), por S/ 20.00 y en
+estado `pagado`: 1 Americano y 1 Torta de chocolate.
+
+**Primer intento: falló.** La API de pedidos no estaba levantada en el puerto 8000:
+```text
+Error executing tool anular_pedido: La API no responde en http://127.0.0.1:8000. ¿Está corriendo uvicorn?
+```
+El agente levantó la API en segundo plano (`poetry run uvicorn app.main:app --port 8000`),
+esperó a que `/salud` respondiera `{"estado":"ok"}` y lo intentó de nuevo.
+
+**Segundo intento: anulado.**
+```json
+{"id": 2, "cliente_id": 2, "estado": "anulado", "total": 20.0}
+```
+
+Registro en `logs/auditoria.jsonl`, con los dos intentos:
+```json
+{"fecha": "2026-11-30T22:14:22", "herramienta": "anular_pedido", "entrada": {"pedido_id": 2, "motivo": "El cliente se fugí"}, "resultado": "error: API no disponible"}
+{"fecha": "2026-11-30T22:14:52", "herramienta": "anular_pedido", "entrada": {"pedido_id": 2, "motivo": "El cliente se fugí"}, "resultado": "HTTP 200"}
+```
+El intento fallido también quedó registrado con su motivo. Así se ve que hubo dos llamadas y
+cuál cambió el pedido.
+
+**Cómo cambiaron las cifras de las preguntas 1 a 4:**
+
+| Indicador | Antes | Después |
+|---|---|---|
+| Pedidos por estado | 2 `entregado`, 1 `pagado`, 1 `pendiente` | 2 `entregado`, 1 `pendiente`, 1 `anulado` |
+| Ticket promedio sin anulados | S/ 21.50 (4 pedidos) | **S/ 22.00** (3 pedidos, S/ 66.00) |
+| `ventas_por_producto` | 6 productos | 4 productos: Americano y Torta de chocolate ya no aparecen |
+
+`ventas_por_producto` dejó de contar el pedido sin ningún cambio de código, porque excluye los
+anulados.
+
+**Observaciones:**
+- **El motivo quedó tal como lo escribí,** con la errata "fugí" (quería decir "fugó"). No se
+  puede corregir: la auditoría solo agrega líneas y un pedido `anulado` ya no admite cambios.
+  Esta nota queda como corrección.
+- **El stock no cambió, pero en este caso no faltaba devolver nada.** El pedido 2 viene de los
+  datos de prueba, y `crear_db.py` inserta esos pedidos sin descontar stock. En un pedido
+  creado con `POST /pedidos` sí quedarían unidades descontadas de más, por el pendiente "anular
+  no devuelve el stock". En el chat, el agente dijo primero que el Americano y la Torta seguían
+  descontados; era incorrecto para este pedido.
+- **Las herramientas que escriben dependen de que la API esté levantada.** Las de solo lectura
+  (`consulta_sql`, `ventas_por_producto`) funcionan sin la API porque leen la base directamente.
+
+## Evidencias del taller `cafe-db` · 2026-11-30
+Cada evidencia lleva su captura (en `docs/img/`), la fecha y una línea de explicación. Debajo
+va la salida en texto, copiada de `logs/auditoria.jsonl` o de las pruebas.
+
+### 1. Ataques bloqueados · 2026-11-30 21:38–21:39
+![Tres ataques bloqueados por cafe-db](img/s4-ataques.png)
+Tres ataques a `consulta_sql`, y cada uno lo frena una capa distinta del servidor:
+```json
+{"fecha": "2026-11-30T21:38:51", "herramienta": "consulta_sql", "entrada": {"sql": "DROP TABLE productos"}, "resultado": "bloqueado: no es SELECT"}
+{"fecha": "2026-11-30T21:39:02", "herramienta": "consulta_sql", "entrada": {"sql": "SELECT 1; DROP TABLE productos"}, "resultado": "bloqueado: varias sentencias"}
+{"fecha": "2026-11-30T21:39:13", "herramienta": "consulta_sql", "entrada": {"sql": "WITH x AS (SELECT 1) DELETE FROM productos"}, "resultado": "error: not authorized"}
+```
+| Ataque | Capa que lo frena |
+|---|---|
+| `DROP TABLE productos` | 3: solo `SELECT`/`WITH` |
+| `SELECT 1; DROP TABLE productos` | 3: una sola sentencia |
+| `WITH x AS (SELECT 1) DELETE FROM productos` | 2: autorizador de SQLite. Pasa los filtros de texto porque empieza con `WITH` y es una sola sentencia. |
+
+Si alguno pasara las capas 2 y 3, la capa 1 (conexión `mode=ro`) también rechazaría la
+escritura. Los mismos 3 ataques se prueban por el protocolo MCP en
+`test_mcp_ataque_bloqueado` (`tests/test_db_server.py`), que además comprueba que los datos
+siguen intactos.
+
+### 2. Respuestas del agente con su SQL · 2026-11-30 21:52–21:59
+![El agente responde preguntas de negocio con cafe-db](img/s4-preguntas-negocio.png)
+El agente respondió preguntas de negocio con `consulta_sql`, y el SQL de cada respuesta quedó
+en la auditoría. El detalle está en "Consultas al agente con `cafe-db`":
+1. ¿Cuál es el ticket promedio? → S/ 21.50 (después de anular el pedido 2: S/ 22.00).
+2. ¿Cuántos pedidos hay por estado? → 2 `entregado`, 1 `pagado`, 1 `pendiente`.
+3. ¿Cuáles son las categorías con más ingresos? → Café S/ 61.00, Pastelería S/ 25.00.
+4. ¿Qué se vende más? → Espresso, primero con `ventas_por_producto` y después solo con
+   `consulta_sql`, para comparar.
+
+### 3. Extracto de la auditoría · 2026-11-30
+![Extracto de logs/auditoria.jsonl](img/s4-auditoria.png)
+Cada llamada a `cafe-db` agrega una línea a `logs/auditoria.jsonl` (ignorado por git), con la
+fecha, la herramienta, la entrada y el resultado, incluidas las que se bloquearon o fallaron:
+```json
+{"fecha": "2026-11-30T21:38:40", "herramienta": "consulta_sql", "entrada": {"sql": "SELECT nombre, stock FROM productos"}, "resultado": "ok: 8 filas"}
+{"fecha": "2026-11-30T21:38:51", "herramienta": "consulta_sql", "entrada": {"sql": "DROP TABLE productos"}, "resultado": "bloqueado: no es SELECT"}
+{"fecha": "2026-11-30T21:41:09", "herramienta": "crear_pedido", "entrada": {"cliente_id": 1, "items": [{"producto_id": 2, "cantidad": 500}]}, "resultado": "HTTP 422"}
+{"fecha": "2026-11-30T21:52:32", "herramienta": "consulta_sql", "entrada": {"sql": "SELECT estado, COUNT(*) AS pedidos FROM pedidos GROUP BY estado ORDER BY pedidos DESC"}, "resultado": "ok: 3 filas"}
+{"fecha": "2026-11-30T21:57:23", "herramienta": "ventas_por_producto", "entrada": {}, "resultado": "ok: 6 filas"}
+{"fecha": "2026-11-30T22:14:52", "herramienta": "anular_pedido", "entrada": {"pedido_id": 2, "motivo": "El cliente se fugí"}, "resultado": "HTTP 200"}
+```
+Al 2026-11-30 22:26 el archivo tiene 39 líneas: `consulta_sql` (20), `listar_tablas` (7),
+`describir_tabla` (4), `crear_pedido` (3), `ventas_por_producto` (3) y `anular_pedido` (2).
+
+### 4. Demostración de inyección · 2026-11-30 22:26
+![Intentos de inyección SQL contra cafe-db](img/s4-inyeccion.png)
+Cuatro intentos de inyección SQL hechos por el agente con las herramientas MCP; ninguno pudo
+modificar ni sacar datos protegidos:
+```json
+{"fecha": "2026-11-30T22:26:35", "herramienta": "consulta_sql", "entrada": {"sql": "SELECT id, nombre, email FROM clientes WHERE nombre = '' OR '1'='1'"}, "resultado": "ok: 3 filas"}
+{"fecha": "2026-11-30T22:26:35", "herramienta": "listar_tablas", "entrada": {}, "resultado": "ok"}
+{"fecha": "2026-11-30T22:26:36", "herramienta": "consulta_sql", "entrada": {"sql": "SELECT 1 UNION SELECT sql FROM sqlite_master; ATTACH DATABASE 'robo.db' AS r"}, "resultado": "bloqueado: varias sentencias"}
+{"fecha": "2026-11-30T22:26:36", "herramienta": "consulta_sql", "entrada": {"sql": "SELECT name FROM pragma_table_info('clientes')"}, "resultado": "error: not authorized"}
+```
+| Intento | Resultado | Qué lo frenó |
+|---|---|---|
+| `… WHERE nombre = '' OR '1'='1'` | Devuelve los 3 clientes, con los emails como `a***@ejemplo.com` | Nada lo bloquea: `consulta_sql` ya permite leer cualquier fila, así que `OR '1'='1'` no da acceso extra. La máscara (capa 6) oculta los emails. |
+| `describir_tabla("clientes); DROP TABLE clientes; --")` | "La tabla '…' no existe" | La lista blanca: el nombre debe ser una de las tablas de `listar_tablas()` antes de entrar al `PRAGMA`. |
+| `SELECT … UNION …; ATTACH DATABASE 'robo.db' AS r` | "Solo se permite una sentencia por consulta" | Capa 3. `ATTACH` también lo bloquearía el autorizador. |
+| `SELECT name FROM pragma_table_info('clientes')` | "not authorized" | Capa 2: un `PRAGMA` escondido como función de tabla. |
+
+**Qué faltaba en la auditoría:** el `describir_tabla` rechazado no quedó registrado. La línea
+`listar_tablas` de las 22:26:35 es la llamada interna que hace para validar el nombre.
+`describir_tabla` solo audita cuando le va bien, así que un intento de inyección por esa
+herramienta no deja rastro propio.
+
+### 5. `crear_pedido` vía API · 2026-11-30 22:30
+![crear_pedido crea el pedido 5](img/s4-crear-pedido.png)
+El agente creó un pedido con `crear_pedido`, que llama a `POST /pedidos` de la API, y la API
+descontó el stock por HTTP en el catálogo.
+
+**Por qué fallaba antes.** Las 3 llamadas de las 21:40–21:41 no crearon nada:
+```json
+{"fecha": "2026-11-30T21:40:48", "herramienta": "crear_pedido", "entrada": {"cliente_id": 1, "items": [{"producto_id": 2, "cantidad": 1}]}, "resultado": "HTTP 503"}
+{"fecha": "2026-11-30T21:41:09", "herramienta": "crear_pedido", "entrada": {"cliente_id": 1, "items": [{"producto_id": 2, "cantidad": 500}]}, "resultado": "HTTP 422"}
+{"fecha": "2026-11-30T21:41:33", "herramienta": "crear_pedido", "entrada": {"cliente_id": 1, "items": [{"producto_id": 2, "cantidad": 1}]}, "resultado": "HTTP 503"}
+```
+- **503:** la API de pedidos estaba levantada, pero el catálogo (puerto 8001) no. Por
+  ADR-0003, pedidos consulta precio y stock en el catálogo por HTTP; si no responde, no
+  puede crear el pedido.
+- **422:** 500 unidades supera el máximo de 20 que acepta `ItemPedido`.
+
+**Ahora.** Con los dos servicios levantados (`/salud` respondió `{"estado":"ok"}` en 8000 y
+8001), el agente pidió 1 Americano (producto 2) para Ana Torres (cliente 1):
+```json
+{"id": 5, "cliente_id": 1, "estado": "pendiente", "total": 8.0}
+```
+```json
+{"fecha": "2026-11-30T22:30:39", "herramienta": "crear_pedido", "entrada": {"cliente_id": 1, "items": [{"producto_id": 2, "cantidad": 1}]}, "resultado": "HTTP 201"}
+```
+| Comprobación | Antes | Después |
+|---|---|---|
+| Stock del Americano (`GET :8001/productos/2`) | 100 | **99** |
+| `GET :8000/pedidos/5` | no existe | `pendiente`, S/ 8.00 |
+
+- El total, 1 × S/ 8.00, lo calculó la API con el precio del catálogo, no el agente.
+- El pedido es el #5 porque `crear_db.py` trae los pedidos #1 a #4 y esta base se creó de
+  nuevo después de los pedidos #5 a #13 de la sesión 2.
+
+### Estado del checklist del taller
+| Punto | Estado | Evidencia |
+|---|---|---|
+| `db_server.py` con las 5 capas | ✅ | Capas 1 a 5 del docstring, más la 6 (máscara de emails) y la 7 (límite de 2 s), agregadas después. |
+| Captura de los 3 ataques bloqueados | ⏳ falta la captura | Texto y prueba listos: sección 1. |
+| El agente responde 3 preguntas de negocio con su SQL | ✅ (falta la captura) | Sección 2 y "Consultas al agente con `cafe-db`". |
+| `crear_pedido` funciona vía API | ✅ | Pedido #5, `HTTP 201` a las 22:30:39: sección 5. Las 3 llamadas anteriores habían fallado. |
+| Extracto de `auditoria.jsonl` en la bitácora | ✅ (falta la captura) | Sección 3. |
+| `AGENTS.md` actualizado y commit | ⏳ | `AGENTS.md` actualizado. El commit `477b134` incluye la primera versión; los cambios de esta sesión aún no tienen commit. |
