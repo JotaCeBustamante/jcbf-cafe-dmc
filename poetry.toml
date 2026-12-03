@@ -1,2 +1,4 @@
 [virtualenvs]
 in-project = true
+[tool.poetry.group.rag]
+optional = true

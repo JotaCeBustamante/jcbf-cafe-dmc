@@ -97,3 +97,7 @@ El catálogo corre como servicio propio ([ADR-0003](docs/adr/0003-separar-catalo
   ingresos, sin anulados), esquema en esquema://cafe,
   crear_pedido y anular_pedido (motivo de 10+ caracteres) vía API (requiere uvicorn).
   consulta_sql enmascara los emails. Todo queda en logs/auditoria.jsonl.
+
+- cafe-contexto: buscar_codigo(consulta) busca por significado en código y docs.
+  Úsalo ANTES de modificar algo que no sabes dónde está.
+- Reindexar tras cambios: `poetry run python rag/indexar.py`
