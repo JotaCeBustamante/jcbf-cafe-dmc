@@ -1904,3 +1904,127 @@ descontó el stock por HTTP en el catálogo.
 | `crear_pedido` funciona vía API | ✅ | Pedido #5, `HTTP 201` a las 22:30:39: sección 5. Las 3 llamadas anteriores habían fallado. |
 | Extracto de `auditoria.jsonl` en la bitácora | ✅ | Sección 3. |
 | `AGENTS.md` actualizado y commit | ✅ | Commits `477b134` (primera versión) y `af45d98` (herramientas, capas y pruebas de esta sesión), en la rama `s4-cafe-db-evidencias`. |
+
+## Demo de RAG con `cafe-contexto` · 2026-12-02
+Tarea que se le dio al agente: agregar `GET /productos/{producto_id}/disponible?cantidad=N`,
+que responde `{"disponible": true/false, "stock": X}`. Primero debía usar `buscar_codigo` para
+ubicar el catálogo y sus pruebas, y después `cafe-db` para elegir un producto con poco stock
+con el que probar.
+
+### 1. El agente busca antes de tocar código · 20:53
+![El agente llama a buscar_codigo antes de modificar nada](img/rag-1-buscar-codigo.png)
+
+- Antes de leer o editar archivos, el agente llama dos veces a `cafe-contexto [buscar_codigo]`
+  (la tarea pedía encontrar el catálogo y las pruebas) y después a `cafe-db [consulta_sql]`. Es
+  el orden que pide `AGENTS.md`: buscar con `buscar_codigo` antes de modificar algo que no se
+  sabe dónde está.
+- Claude Code pide aprobación para `mcp__cafe-contexto__buscar_codigo` porque es una
+  herramienta nueva y todavía no está en la lista de permitidas del proyecto.
+
+### 2. Qué encontró y primera edición · 20:53
+![Resultado de buscar_codigo y consulta_sql, y edición de app/modelos.py](img/rag-2-resultados-y-edicion.png)
+
+- **Resultado de `buscar_codigo`:** el catálogo está en `app/catalogo.py`, un solo archivo con
+  las reglas en el router. Con eso el agente va directo a ese archivo y a `tests/test_api.py`
+  (líneas 218-253) sin recorrer el repositorio.
+- **Resultado de `consulta_sql`:** el producto con menos stock es *Torta de chocolate* (id 8,
+  stock 20), seguido de Croissant (30) y Frappé de vainilla (40). Elige la torta para probar.
+- **Después de buscar:** lee `catalogo.py`, busca en `tests/` cómo están escritas las pruebas
+  (`descontar`, `def test_`, fixtures) y en `app/modelos.py` cómo están definidos los modelos.
+  Recién entonces edita: agrega un modelo `Disponibilidad` en `app/modelos.py` (5 líneas).
+- **Lo que encontró no coincide con `AGENTS.md`.** La sección 4 describe un módulo
+  `app/catalogo/` con `router.py`, `servicio.py` y `repositorio.py`, pero en el repositorio solo
+  existe `app/catalogo.py`. `buscar_codigo` encontró el código como está de verdad, no como
+  lo describe la documentación.
+
+### 3. Permiso para correr pruebas y estilo con Poetry
+![Claude Code pide permiso para poetry run pytest y ruff](img/rag-3-permiso-poetry.png)
+
+- Después de editar, el agente corre `poetry run pytest -q; poetry run ruff check .` antes de
+  dar la tarea por terminada, como piden `CLAUDE.md` y la sección 5 de `AGENTS.md`. Usa
+  Poetry y no `pip` ni `python` directo.
+- Claude Code pide permiso porque es un comando de PowerShell. La opción 2 lo deja permitido
+  para este proyecto y así no se vuelve a preguntar.
+
+### 4. Resumen del agente y pruebas · 20:55
+![Resumen final del agente con 121 pruebas pasadas y ruff sin errores](img/rag-4-resumen-pruebas.png)
+
+- **Endpoint:** `GET /productos/{producto_id}/disponible?cantidad=N` en el servicio de catálogo
+  (puerto 8001), en `app/catalogo.py:33-41`. Hace un `SELECT` parametrizado
+  (`WHERE id = ? AND activo = 1`) y solo consulta: no reserva ni descuenta stock. Si el
+  producto no existe o está inactivo responde 404; si `cantidad` falta o es ≤ 0, responde 422.
+- **Modelo:** `Disponibilidad` en `app/modelos.py`.
+- **Pruebas:** 8 nuevas en `tests/test_api.py` con la torta (stock 20): 19 y 20 → disponible,
+  21 → no disponible, consultar no cambia el stock, producto 999 → 404, `cantidad` en 0, -1 o
+  ausente → 422.
+- **Resultado:** `121 passed` y `All checks passed!`. Lo volví a correr después de la demo y dio
+  lo mismo (`121 passed in 12.15s`, ruff sin errores).
+- **Siguió la estructura actual:** el agente explica que respetó el estilo de `app/catalogo.py`
+  (un solo archivo, SQL en el router) en vez de reestructurar hacia la carpeta `app/catalogo/`
+  que describe `docs/arquitectura.md`. Por eso el `SELECT` queda en el router, igual que los
+  otros endpoints del catálogo, aunque `AGENTS.md` dice que solo `repositorio.py` hace SQL.
+- **Reindexar:** como cambió el código, el agente recomienda `poetry run python rag/indexar.py`
+  para que `buscar_codigo` encuentre el endpoint nuevo.
+
+### Qué aportó el RAG en esta tarea
+| Paso | Sin `buscar_codigo` | Con `buscar_codigo` |
+|---|---|---|
+| Ubicar el catálogo | Seguir `AGENTS.md`, buscar `app/catalogo/` (no existe) y recorrer `app/`. | Lo encontró directo en `app/catalogo.py`, como está de verdad. |
+| Ubicar las pruebas | Buscar a mano entre los archivos de `tests/`. | Fue a `tests/test_api.py` y al fixture `catalogo`. |
+| Elegir el dato de prueba | — | `cafe-db` le dio la torta (stock 20) y con eso armó los casos límite 19/20/21. |
+
+### Pendientes
+- `AGENTS.md` (sección 4) y `docs/arquitectura.md` describen `app/catalogo/` y `app/pedidos/`
+  como módulos, pero el código sigue en archivos sueltos. Hay que corregir la documentación o
+  hacer la separación que pide la ADR-0002.
+- Reindexar con `poetry run python rag/indexar.py`.
+
+### Estado de las evidencias
+| Evidencia | Estado |
+|---|---|
+| 1. Llamada a `buscar_codigo` antes de modificar | ✅ `rag-1-buscar-codigo.png` |
+| 2. Resultados y primera edición | ✅ `rag-2-resultados-y-edicion.png` |
+| 3. Permiso para `poetry run pytest` y `ruff` | ⚠️ Falta guardar `rag-3-permiso-poetry.png` |
+| 4. Resumen y pruebas | ✅ `rag-4-resumen-pruebas.png` |
+
+## Demo de RAG con `cafe-contexto` · 2026-12-02
+Tarea que se le dio al agente: agregar `GET /productos/{producto_id}/disponible?cantidad=N`,
+que responde `{"disponible": true/false, "stock": X}`. Primero debía usar `buscar_codigo` para
+ubicar el catálogo y sus pruebas, y después `cafe-db` para elegir un producto con poco stock
+con el que probar.
+
+### 1. El agente busca antes de tocar código
+![El agente llama a buscar_codigo antes de modificar nada](img/rag-1-buscar-codigo.png)
+
+- Antes de leer o editar archivos, el agente llama dos veces a `cafe-contexto [buscar_codigo]`
+  (la tarea pedía encontrar el catálogo y las pruebas) y después a `cafe-db [consulta_sql]`. Es el
+  orden que pide `AGENTS.md`: buscar con `buscar_codigo` antes de modificar algo que no se sabe
+  dónde está.
+- Claude Code pide aprobación para `mcp__cafe-contexto__buscar_codigo` porque es una
+  herramienta nueva y todavía no está en la lista de permitidas del proyecto.
+
+### 2. Qué encontró y primera edición
+![Resultado de buscar_codigo y consulta_sql, y edición de app/modelos.py](img/rag-2-resultados-y-edicion.png)
+
+- **Resultado de `buscar_codigo`:** el catálogo está en `app/catalogo.py`, un solo archivo con
+  las reglas en el router. Con eso el agente va directo a ese archivo y a `tests/test_api.py`
+  (líneas 218-253) sin recorrer el repositorio.
+- **Resultado de `consulta_sql`:** el producto con menos stock es *Torta de chocolate* (id 8,
+  stock 20). Es el que el agente elige para probar.
+- **Después de buscar:** lee `catalogo.py`, busca en `tests/` cómo están escritas las pruebas
+  (`descontar`, `def test_`, fixtures) y en `app/modelos.py` cómo están definidos los modelos.
+  Recién entonces edita: agrega un modelo `Disponibilidad` en `app/modelos.py` (5 líneas).
+- **Lo que encontró no coincide con `AGENTS.md`.** La sección 4 describe un módulo
+  `app/catalogo/` con `router.py`, `servicio.py` y `repositorio.py`, pero en el repositorio solo
+  existe `app/catalogo.py`. `buscar_codigo` encontró el código como está de verdad, no como
+  lo describe la documentación. Queda pendiente corregir `AGENTS.md` o hacer la separación en
+  módulos que pide la ADR-0002.
+
+### 3. Permiso para correr pruebas y estilo con Poetry
+![Claude Code pide permiso para poetry run pytest y ruff](img/rag-3-permiso-poetry.png)
+
+- Después de editar, el agente corre `poetry run pytest -q; poetry run ruff check .` antes de
+  dar la tarea por terminada, como piden `CLAUDE.md` y la sección 5 de `AGENTS.md`. Usa
+  Poetry y no `pip` ni `python` directo.
+- Claude Code pide permiso porque es un comando de PowerShell. La opción 2 lo deja permitido
+  para este proyecto y así no se vuelve a preguntar.
