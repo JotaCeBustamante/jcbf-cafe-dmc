@@ -6,7 +6,9 @@ catálogo), pantalla en Streamlit y base SQLite.
 El proyecto se gestiona con Poetry en modo sin paquete (`package-mode = false`).
 
 ## 2. Comandos (siempre con Poetry)
-- Instalar dependencias: `poetry install`
+- Instalar dependencias: `poetry install`. En Windows, clona en una ruta corta (por ejemplo
+  `C:\dev\cafe-dmc`) o activa las rutas largas: streamlit trae archivos que pasan los 260
+  caracteres y la instalación falla con `FileNotFoundError`.
 - Pruebas: `poetry run pytest -q`
 - Estilo: `poetry run ruff check .`
 - Activar los hooks de pre-commit (una vez por clon): `poetry run pre-commit install`

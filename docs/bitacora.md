@@ -2210,3 +2210,72 @@ Está en la sección «Demo de RAG con `cafe-contexto` · 2026-12-02» de esta b
 busca con `buscar_codigo`, elige un dato con `cafe-db`, agrega
 `GET /productos/{id}/disponible` con 8 pruebas, y `pytest` y `ruff` pasan. Capturas
 `rag-1`, `rag-2` y `rag-4`; el paso 3 (permiso para Poetry) quedó solo en texto.
+
+### 4. Prueba de máquina limpia · 23:07–23:20
+Clon nuevo de la rama `s5-rag-evidencias` (commit `6ccf169`) en una carpeta temporal, sin
+`.venv`, sin `data/` y sin `.chroma/`, siguiendo los pasos de `AGENTS.md`. Ollama ya estaba
+corriendo en la máquina.
+
+```text
+### 1. Clonar
+$ git clone -q --branch s5-rag-evidencias <repo> <carpeta temporal>\limpio
+6ccf169 Dependencias: ollama solo en el grupo rag, junto a chromadb
+(salida 0, 7 s)
+
+### 2. Instalar dependencias
+$ poetry install
+Cannot install streamlit.
+(salida 1, 80 s)
+
+### 3. Crear la base
+$ poetry run python scripts/crear_db.py
+categorias        3 filas
+productos         8 filas
+clientes          3 filas
+pedidos           4 filas
+detalle_pedido    6 filas
+✅ Base lista en <carpeta temporal>\limpio\data\cafe.db
+(salida 0, 18 s)
+
+### 4. Indexar el RAG
+$ poetry run python rag/indexar.py
+✅ 220 fragmentos indexados en .chroma/ (colección 'codigo_ollama')
+(salida 0, 194 s)
+
+### 5. Buscar
+$ poetry run python rag/buscar.py --codigo '¿Qué endpoint lista los pedidos que ha hecho un cliente?'
+0.234  app/clientes.py:21-25  (pedidos_del_cliente)
+0.268  app/pedidos.py:29-34  (listar_por_cliente)
+0.320  app/pedidos.py:94-101  (obtener_pedido)
+(salida 0, 29 s)
+
+### 6. Pruebas
+$ poetry run pytest -q
+144 passed in 91.30s (0:01:31)
+
+### 7. Estilo
+$ poetry run ruff check .
+All checks passed!
+```
+
+- **Todo funciona desde cero salvo un paso:** base, índice (mismos 220 fragmentos), búsqueda (mismo
+  resultado que en el repositorio de trabajo), 144 pruebas y ruff.
+- **El fallo de `poetry install` no es del proyecto, es de la ruta.** El error completo es
+  `FileNotFoundError ... \.venv\Lib\site-packages\streamlit\.agents\skills\developing-with-streamlit\assets\templates\apps\dashboard-background-report\pyproject.toml`:
+  esa ruta mide 261 caracteres y Windows no admite más de 260 si no están activadas las rutas
+  largas. La carpeta temporal ya ocupaba más de 100.
+- **Comprobación:** el mismo clon en una ruta corta (`C:\Users\<usuario>\lmp`) instala los
+  132 paquetes sin errores en 91 s, y `streamlit 1.67.0` importa bien. Las pruebas no usan
+  streamlit, por eso pasaron igual en el primer clon.
+- **Qué se cambió:** `AGENTS.md` (sección 2) avisa que en Windows hay que clonar en una ruta corta
+  o activar las rutas largas.
+- **Nota del día:** se movió `ollama` de las dependencias principales al grupo `rag`, junto a
+  `chromadb` (commit `6ccf169`). Las dos solo las usa el RAG.
+
+### Estado de las evidencias S5
+| Evidencia | Estado |
+|---|---|
+| Salida de `indexar.py` y una búsqueda | ✅ Sección 1 (texto de terminal) |
+| `/mcp` con 3 servidores | ✅ Sección 2 (`claude mcp list`, los 3 conectados) |
+| Demo de punta a punta | ✅ Sección «Demo de RAG con `cafe-contexto`» (capturas `rag-1`, `rag-2`, `rag-4`; el paso 3 solo en texto) |
+| Prueba de máquina limpia | ✅ Sección 4 (todo pasa; `poetry install` necesita una ruta corta en Windows) |
