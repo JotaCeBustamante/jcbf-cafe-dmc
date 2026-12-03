@@ -20,6 +20,11 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 package-mode = false
+
+# El RAG (chromadb + ollama) no se instala con un `poetry install` simple: usar --with rag
+[tool.poetry.group.rag]
+optional = true
+
 [dependency-groups]
 dev = [
     "pytest (>=9.2.0,<10.0.0)",

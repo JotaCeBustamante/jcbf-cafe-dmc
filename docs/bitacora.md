@@ -1,5 +1,19 @@
 # Bitácora de evidencias · Jose Bustamante
 
+## Índice por sesión
+
+| Sesión | Fechas | Tema | Secciones principales |
+|---|---|---|---|
+| [Sesión 1](#sesion-1) | 2026-11-16 a 11-22 | Proyecto Poetry, `AGENTS.md`, ADR-0001, diagramas C4 y pre-commit | Evidencias del taller, ejercicios 1.1-1.6, lo que corregí del agente |
+| [Sesión 2](#sesion-2) | 2026-11-22 | Esquema SQLite, API FastAPI, pantalla Streamlit, catálogo como servicio (ADR-0003) | Modelo de datos, Catálogo como servicio independiente, Checklist de la sesión 2 |
+| [Sesión 3](#sesion-3) | 2026-11-23 a 11-30 | Servidor MCP de archivos (`cafe-archivos`), MCP remoto por HTTP, MCP Inspector | Instalación del SDK, configuración, herramientas nuevas, Evidencias del taller MCP |
+| [Sesión 4](#sesion-4) | 2026-11-30 | Servidor MCP de base de datos (`cafe-db`) con seguridad en capas y auditoría | Consultas con `cafe-db`, máscara de emails, `anular_pedido`, Evidencias del taller `cafe-db` |
+| [Sesión 5](#sesion-5) | 2026-12-02 | RAG para código (`cafe-contexto`), embeddings con Ollama, índice incremental y hook | Demo de RAG, evaluación acierto@1/@3 (4 mediciones), Evidencias S5 |
+
+La demo de RAG se subió en un commit titulado «Bitácora S4» (`35ececf`), pero su tema, el
+servidor `cafe-contexto`, es de la sesión 5. Por eso está en S5.
+
+<a id="sesion-1"></a>
 ## Sesión 1 · 2026-11-16 (completada el 2026-11-22)
 
 ### Evidencias del taller
@@ -109,6 +123,9 @@ ruff check...............................................................Failed
 F401 [*] `os` imported but unused
 Found 1 error.
 ```
+
+<a id="sesion-2"></a>
+## Sesión 2 · 2026-11-22 · Modelo de datos, API y pantalla
 
 ## Modelo de datos · 2026-11-22
 
@@ -954,6 +971,9 @@ Revisión de todo lo que quedó anotado como pendiente u observación en esta bi
 | AGENTS.md actualizado con los comandos nuevos | ✅ §3 Levantar el sistema; un agente nuevo respondió con esos comandos. |
 | Bitácora y commit | ✅ Esta entrada y el commit que la acompaña. |
 
+<a id="sesion-3"></a>
+## Sesión 3 · 2026-11-23 a 2026-11-30 · Servidor MCP de archivos
+
 ## Instalación del SDK de MCP · 2026-11-23
 
 ### Qué se instaló
@@ -1514,6 +1534,9 @@ llamó a `cafe-archivos` 3 veces, resumió ADR-0001 en tres viñetas y el servid
   `^[a-z0-9-]{1,40}$`, máximo 5 000 caracteres, sin sobrescribir) están en el código y tienen
   pruebas (81 en total), pero aún no tienen entrada propia en esta bitácora.
 
+<a id="sesion-4"></a>
+## Sesión 4 · 2026-11-30 · Servidor MCP de base de datos
+
 ## Consultas al agente con `cafe-db` · 2026-11-30
 Le hice tres preguntas al agente sobre los datos de `data/cafe.db`. Las respondió con el servidor
 MCP `cafe-db`, que solo permite `SELECT`. El SQL de cada respuesta está copiado tal cual de
@@ -1905,6 +1928,9 @@ descontó el stock por HTTP en el catálogo.
 | Extracto de `auditoria.jsonl` en la bitácora | ✅ | Sección 3. |
 | `AGENTS.md` actualizado y commit | ✅ | Commits `477b134` (primera versión) y `af45d98` (herramientas, capas y pruebas de esta sesión), en la rama `s4-cafe-db-evidencias`. |
 
+<a id="sesion-5"></a>
+## Sesión 5 · 2026-12-02 · RAG para código
+
 ## Demo de RAG con `cafe-contexto` · 2026-12-02
 Tarea que se le dio al agente: agregar `GET /productos/{producto_id}/disponible?cantidad=N`,
 que responde `{"disponible": true/false, "stock": X}`. Primero debía usar `buscar_codigo` para
@@ -2271,6 +2297,11 @@ All checks passed!
   o activar las rutas largas.
 - **Nota del día:** se movió `ollama` de las dependencias principales al grupo `rag`, junto a
   `chromadb` (commit `6ccf169`). Las dos solo las usa el RAG.
+- **Después de esta prueba:** el grupo `rag` pasó a ser opcional de verdad. El ajuste
+  `optional = true` estaba en `poetry.toml`, donde Poetry no lo lee, y se movió a `pyproject.toml`.
+  Desde entonces un `poetry install` simple ya no instala chromadb ni ollama: el comando es
+  `poetry install --with rag` (comprobado con `--dry-run --sync`: sin `--with rag` quitaría los
+  34 paquetes del RAG; con `--with rag`, 0 cambios).
 
 ### Estado de las evidencias S5
 | Evidencia | Estado |

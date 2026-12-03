@@ -6,7 +6,8 @@ catálogo), pantalla en Streamlit y base SQLite.
 El proyecto se gestiona con Poetry en modo sin paquete (`package-mode = false`).
 
 ## 2. Comandos (siempre con Poetry)
-- Instalar dependencias: `poetry install`. En Windows, clona en una ruta corta (por ejemplo
+- Instalar dependencias: `poetry install --with rag`. El grupo `rag` (chromadb y ollama) es
+  opcional, pero lo necesitan el RAG, el MCP `cafe-contexto` y `tests/test_rag.py`. En Windows, clona en una ruta corta (por ejemplo
   `C:\dev\cafe-dmc`) o activa las rutas largas: streamlit trae archivos que pasan los 260
   caracteres y la instalación falla con `FileNotFoundError`.
 - Pruebas: `poetry run pytest -q`
@@ -41,13 +42,28 @@ de pedidos), `CAFE_API` y `CAFE_CATALOGO_API` (servicios que usa la pantalla).
 - `app/` — código de los dos servicios FastAPI.
 - `ui/` — pantalla Streamlit.
 - `tests/` — pruebas con pytest.
-- `scripts/` — scripts de apoyo (por ejemplo, inicializar la base).
+- `scripts/` — scripts de apoyo (inicializar la base, configurar y probar MCP, hook de git).
 - `db/` — esquema y migraciones SQL de SQLite.
 - `docs/adr/` — decisiones de arquitectura (ADR).
+- `mcp_servers/` — servidores MCP; `rag/` — índice y búsqueda del RAG.
 
-Monolito modular ([ADR-0002](docs/adr/0002-estilo-arquitectura.md)): un módulo por contexto,
-`app/catalogo/` y `app/pedidos/`, cada uno con `router.py`, `schemas.py`, `servicio.py` y
-`repositorio.py`. Ver el diagrama de componentes en `docs/arquitectura.md`.
+**Estructura actual: un archivo por contexto.** Cada archivo tiene juntos el router, las reglas y
+el SQL de su contexto (diagrama «estado actual» en `docs/arquitectura.md`):
+
+| Archivo | Contexto | Tablas de las que es dueño |
+|---|---|---|
+| `app/catalogo.py` | Catálogo: productos, stock, descontar y devolver | `productos`, `categorias` |
+| `app/pedidos.py` | Pedidos: crear (con compensación), consultar, cambiar estado (`TRANSICIONES`) | `pedidos`, `detalle_pedido` |
+| `app/clientes.py` | Clientes: datos y «Mis pedidos» | `clientes` |
+| `app/catalogo_cliente.py` | Cliente HTTP del catálogo que usa Pedidos | — |
+| `app/modelos.py` | Modelos Pydantic de entrada y salida | — |
+| `app/db.py` | Conexión a SQLite (una por petición) | — |
+
+**Objetivo ([ADR-0002](docs/adr/0002-estilo-arquitectura.md)), todavía no hecho:** separar cada
+contexto en una carpeta (`app/catalogo/`, `app/pedidos/`) con `router.py`, `schemas.py`,
+`servicio.py` y `repositorio.py`. Hasta que se haga esa separación, el código nuevo sigue el estilo
+del archivo que se toca. No hay que crear `servicio.py` ni `repositorio.py` sueltos para un solo
+cambio.
 
 El catálogo corre como servicio propio ([ADR-0003](docs/adr/0003-separar-catalogo-como-servicio.md)):
 - Catálogo, puerto 8001 (`app/catalogo_main.py`): dueño de `productos` y `categorias`.
@@ -56,11 +72,15 @@ El catálogo corre como servicio propio ([ADR-0003](docs/adr/0003-separar-catalo
   `CAFE_CATALOGO_URL`). Nunca importa `app/catalogo.py` ni hace SQL sobre sus tablas.
 - Si pedidos descuenta stock y algo falla después, debe devolverlo (compensación); no hay
   transacción común entre los dos servicios.
-- Las reglas de negocio van en `servicio.py` del módulo dueño, nunca en el router ni en la pantalla.
-- Un router solo llama al servicio de su módulo; nunca a un repositorio.
-- Cada tabla tiene un solo módulo dueño, y solo su `repositorio.py` hace SQL sobre ella.
-- Un módulo usa a otro solo por su `servicio.py` (dentro del mismo servicio) o por HTTP (entre
-  servicios). Ejemplo: Pedidos descuenta stock con `POST /productos/{id}/descontar` del catálogo.
+
+Reglas de conexión (se cumplen hoy y siguen valiendo después de la separación):
+- Cada tabla tiene un solo archivo dueño (tabla de arriba), y solo él hace SQL sobre ella.
+  Excepción conocida: `crear_pedido` en `app/pedidos.py` hace `SELECT 1 FROM clientes` para
+  comprobar que el cliente existe. Lo correcto es pedírselo a `app/clientes.py`; queda pendiente.
+- Un módulo usa a otro por sus funciones públicas dentro del mismo servicio (por ejemplo,
+  `clientes.py` llama a `pedidos.listar_por_cliente`) o por HTTP entre servicios (por ejemplo,
+  Pedidos descuenta stock con `POST /productos/{id}/descontar` del catálogo).
+- Las reglas de negocio van en el archivo del contexto dueño, nunca en la pantalla.
 - La pantalla Streamlit solo llama a los servicios por HTTP (`CAFE_API` y `CAFE_CATALOGO_API`);
   no importa código de `app/`.
 

@@ -55,12 +55,73 @@ flowchart LR
 
 ## 3. Componentes de la API (C4 nivel 3)
 
-> **Diseño objetivo, todavía no implementado.** Este diagrama describe la estructura acordada en
-> [ADR-0002](adr/0002-estilo-arquitectura.md). El código actual es más simple: un archivo por
-> módulo (`app/catalogo.py`, `app/pedidos.py`, `app/clientes.py`) con las reglas en el router.
-> Además, desde [ADR-0003](adr/0003-separar-catalogo-como-servicio.md) el catálogo es otro
-> proceso: la flecha "API interna" de Pedidos a Catálogo hoy es una llamada HTTP
-> (`app/catalogo_cliente.py`), y el pedido y el stock ya no comparten transacción.
+### 3.1 Estado actual
+
+Dos procesos ([ADR-0003](adr/0003-separar-catalogo-como-servicio.md)) y un archivo por
+contexto. Cada archivo tiene juntos el router, las reglas y el SQL de sus tablas.
+
+```mermaid
+flowchart TB
+    ui["Pantalla Streamlit<br/>ui/streamlit_app.py"]
+
+    subgraph apiProc["API de pedidos y clientes · puerto 8000"]
+        main["main.py<br/>App FastAPI e include_router"]
+        pedidos["pedidos.py<br/>/pedidos: crear, consultar, cambiar estado<br/>Reglas: TRANSICIONES y compensación"]
+        clientes["clientes.py<br/>/clientes: datos y Mis pedidos"]
+        catCliente["catalogo_cliente.py<br/>Cliente HTTP del catálogo"]
+        modelosA["modelos.py<br/>Modelos Pydantic"]
+        dbA["db.py<br/>Conexión SQLite por petición"]
+    end
+
+    subgraph catProc["Servicio de catálogo · puerto 8001"]
+        catMain["catalogo_main.py<br/>App FastAPI"]
+        catalogo["catalogo.py<br/>/productos: listar, disponible,<br/>descontar y devolver stock"]
+        modelosC["modelos.py"]
+        dbC["db.py"]
+    end
+
+    db[("SQLite<br/>data/cafe.db")]
+
+    ui -->|"HTTP/JSON (CAFE_API)"| main
+    ui -->|"HTTP/JSON (CAFE_CATALOGO_API)"| catMain
+    main --> pedidos
+    main --> clientes
+    clientes -->|"listar_por_cliente"| pedidos
+    pedidos --> catCliente
+    catCliente -->|"HTTP: precio, descontar, devolver"| catMain
+    catMain --> catalogo
+    pedidos --> modelosA
+    clientes --> modelosA
+    catalogo --> modelosC
+    pedidos -->|"SQL: pedidos, detalle_pedido"| dbA
+    clientes -->|"SQL: clientes"| dbA
+    catalogo -->|"SQL: productos, categorias"| dbC
+    dbA --> db
+    dbC --> db
+```
+
+| Componente | Responsabilidad |
+|---|---|
+| `main.py` / `catalogo_main.py` | Crean cada app FastAPI y registran sus routers; exponen `/salud`. |
+| `pedidos.py` | Endpoints de pedidos, reglas de estado (`TRANSICIONES`) y compensación de stock. Dueño de `pedidos` y `detalle_pedido`. |
+| `clientes.py` | Endpoints de clientes. Dueño de `clientes`. Para «Mis pedidos» usa `pedidos.listar_por_cliente`. |
+| `catalogo.py` | Endpoints del catálogo, descuento atómico de stock y devolución. Dueño de `productos` y `categorias`. |
+| `catalogo_cliente.py` | Llama al catálogo por HTTP y traduce sus errores (404, 409, caída) a excepciones. |
+| `modelos.py` | Modelos Pydantic de entrada y salida. |
+| `db.py` | Abre una conexión a SQLite por petición (ruta en `CAFE_DB`). |
+
+Diferencias con el diseño objetivo (3.2), pendientes:
+- Las reglas y el SQL están en el mismo archivo que el router; no hay `servicio.py` ni
+  `repositorio.py`.
+- `crear_pedido` (`pedidos.py`) consulta la tabla `clientes` para comprobar que el cliente existe.
+  Esa tabla es de `clientes.py`.
+
+### 3.2 Diseño objetivo (ADR-0002), todavía no implementado
+
+Estructura acordada en [ADR-0002](adr/0002-estilo-arquitectura.md): un módulo por contexto con
+cuatro capas. Desde [ADR-0003](adr/0003-separar-catalogo-como-servicio.md) el catálogo es otro
+proceso, así que la flecha «API interna» de Pedidos a Catálogo se implementa como una llamada HTTP
+(`catalogo_cliente.py`), y el pedido y el stock ya no comparten transacción.
 
 ```mermaid
 flowchart TB
@@ -114,8 +175,10 @@ flowchart TB
 
 Reglas de conexión (ver ADR-0002):
 - Un router solo habla con el servicio de su módulo; nunca con un repositorio.
-- Pedidos usa Catálogo solo a través de `catalogo/servicio.py`; nunca importa su repositorio ni lee sus tablas.
-- Crear, pagar o anular un pedido y su efecto en el stock ocurren en la misma transacción de `db.py`.
+- Pedidos usa Catálogo solo a través de su interfaz (hoy, por HTTP con `catalogo_cliente.py`); nunca importa su repositorio ni lee sus tablas.
+- ~~Crear, pagar o anular un pedido y su efecto en el stock ocurren en la misma transacción de `db.py`.~~
+  Reemplazada por ADR-0003: el stock vive en otro servicio, así que no hay transacción común. Si algo
+  falla después de descontar, Pedidos devuelve el stock (compensación).
 
 ## 4. Modelo de datos (diagrama ER)
 
