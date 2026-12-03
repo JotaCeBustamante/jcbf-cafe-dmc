@@ -250,6 +250,29 @@ def test_devolver_producto_inexistente(catalogo):
     assert catalogo.post("/productos/999/devolver", json={"cantidad": 1}).status_code == 404
 
 
+# --- Catálogo: consultar disponibilidad ----------------------------------------
+
+@pytest.mark.parametrize("cantidad, disponible", [(19, True), (20, True), (21, False)])
+def test_disponible_segun_stock(catalogo, cantidad, disponible):
+    r = catalogo.get("/productos/8/disponible", params={"cantidad": cantidad})  # torta: 20
+    assert r.status_code == 200
+    assert r.json() == {"disponible": disponible, "stock": 20}
+
+
+def test_disponible_no_descuenta_stock(catalogo):
+    catalogo.get("/productos/8/disponible", params={"cantidad": 5})
+    assert _stock(catalogo, 8) == 20
+
+
+def test_disponible_producto_inexistente(catalogo):
+    assert catalogo.get("/productos/999/disponible", params={"cantidad": 1}).status_code == 404
+
+
+@pytest.mark.parametrize("params", [{"cantidad": 0}, {"cantidad": -1}, {}])
+def test_disponible_cantidad_invalida(catalogo, params):
+    assert catalogo.get("/productos/8/disponible", params=params).status_code == 422
+
+
 # --- Pedidos usa el catálogo por HTTP ---------------------------------------
 
 def test_crear_pedido_descuenta_stock_en_catalogo(cliente, catalogo):
