@@ -1788,7 +1788,7 @@ description = "httpx2 transports for Emscripten/Pyodide, backed by the JavaScrip
 optional = false
 python-versions = ">=3.12"
 groups = ["main", "rag"]
-markers = "sys_platform == \"emscripten\" and python_version >= \"3.12\""
+markers = "python_version >= \"3.12\" and sys_platform == \"emscripten\""
 files = [
     {file = "httpx2_jsfetch-1.0-py3-none-any.whl", hash = "sha256:cb916b707601e69a07721aabc8f3f6659be3a6893bc1ff5c6f9e02241df2da32"},
     {file = "httpx2_jsfetch-1.0.tar.gz", hash = "sha256:70a0e3eabfef7cce5ad9c629f7d01ca05e418f586646f4ddf14782e4c1454c60"},
@@ -5660,5 +5660,5 @@ propcache = ">=0.2.1"
 
 [metadata]
 lock-version = "2.1"
-python-versions = ">=3.11,<4"
-content-hash = "79f179250502b3bfabcb9d747682a0007bfda309f94f7ba6bdde6222e6c94aa1"
+python-versions = ">=3.11,<3.15"
+content-hash = "c1764adaaef3cb371573f13e7e0042d3d518ae877ef0876f2fcfec368d36e67e"
