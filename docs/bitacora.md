@@ -2179,9 +2179,15 @@ Primer resultado por pregunta:
 
 ## Evidencias S5: índice, búsqueda, servidores MCP y máquina limpia · 2026-12-02
 
-Las evidencias de esta sección son salida de terminal copiada tal cual, no capturas de pantalla.
+Cada evidencia tiene la salida de terminal copiada tal cual y, en las secciones 1 y 2, también una
+captura de pantalla.
 
 ### 1. Salida de `indexar.py` y búsquedas · 22:55
+![Reindexado completo en PowerShell: 222 fragmentos en codigo_ollama](img/s5-indexar.png)
+
+Captura de las 23:51: reindexado completo desde PowerShell. Da 222 fragmentos, 2 más que a las
+22:55: son las secciones nuevas 3.1 y 3.2 de `docs/arquitectura.md` (C4 nivel 3).
+
 Reindexado completo, reindexado incremental de dos archivos y dos búsquedas sobre el índice de
 Ollama (`codigo_ollama`):
 
@@ -2216,6 +2222,10 @@ $ poetry run python rag/buscar.py --hibrido --tipo sql "¿qué columnas tiene un
   corrección.
 
 ### 2. `/mcp` con los 3 servidores del proyecto · 22:48
+![/mcp en Claude Code: cafe-archivos, cafe-contexto y cafe-db conectados](img/s5-mcp-3-servidores.png)
+
+Captura de las 23:51: `/mcp` en Claude Code muestra los 3 servidores del proyecto en «Connected».
+
 Equivalente en texto de `/mcp`: `claude mcp list` comprueba cada servidor y muestra si conecta.
 Solo se dejan los tres servidores del proyecto, y la ruta del repositorio se abrevia como `<repo>`:
 
@@ -2306,7 +2316,7 @@ All checks passed!
 ### Estado de las evidencias S5
 | Evidencia | Estado |
 |---|---|
-| Salida de `indexar.py` y una búsqueda | ✅ Sección 1 (texto de terminal) |
-| `/mcp` con 3 servidores | ✅ Sección 2 (`claude mcp list`, los 3 conectados) |
+| Salida de `indexar.py` y una búsqueda | ✅ Sección 1 (captura `s5-indexar.png` y texto de terminal) |
+| `/mcp` con 3 servidores | ✅ Sección 2 (captura `s5-mcp-3-servidores.png` y `claude mcp list`) |
 | Demo de punta a punta | ✅ Sección «Demo de RAG con `cafe-contexto`» (capturas `rag-1`, `rag-2`, `rag-4`; el paso 3 solo en texto) |
 | Prueba de máquina limpia | ✅ Sección 4 (todo pasa; `poetry install` necesita una ruta corta en Windows) |
