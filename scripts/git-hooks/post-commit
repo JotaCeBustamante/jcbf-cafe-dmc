@@ -1,0 +1,23 @@
+#!/bin/sh
+# Hook post-commit de CaféDMC: mantiene al día el índice del RAG (.chroma/, colección codigo_ollama).
+# Si el commit tocó archivos .py, .md o .sql, reindexa SOLO esos archivos, en segundo plano para
+# no hacer esperar a git. La salida queda en logs/rag-indexar.log.
+# Instalar (una vez por clon):  cp scripts/git-hooks/post-commit .git/hooks/post-commit
+# Necesita Ollama corriendo; si no está, el commit no se ve afectado y el error queda en el log.
+
+cd "$(git rev-parse --show-toplevel)" || exit 0
+
+cambios=$(git diff-tree --root --no-commit-id --name-only -r HEAD -- '*.py' '*.md' '*.sql')
+[ -z "$cambios" ] && exit 0
+
+mkdir -p logs
+commit=$(git rev-parse --short HEAD)
+echo "post-commit: reindexando el RAG en segundo plano (ver logs/rag-indexar.log)"
+(
+  echo "== $(date '+%Y-%m-%d %H:%M:%S') commit $commit"
+  echo "$cambios" | sed 's/^/   /'
+  # Se pasan los archivos ya calculados, uno por línea (xargs -d respeta espacios en los nombres)
+  printf '%s\n' "$cambios" | PYTHONIOENCODING=utf-8 xargs -d '\n' poetry run python rag/indexar.py
+) >> logs/rag-indexar.log 2>&1 &
+
+exit 0

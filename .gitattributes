@@ -1,0 +1,2 @@
+# Los hooks de git se ejecutan con sh: con CRLF fallan ("sh\r: not found").
+scripts/git-hooks/* text eol=lf

@@ -36,6 +36,8 @@ def listar_por_cliente(con, cliente_id: int) -> list[dict]:
 
 @router.post("", response_model=Pedido, status_code=201)
 def crear_pedido(datos: PedidoNuevo, con: Conexion, catalogo: CatalogoDep):
+    """Crea un pedido pendiente: toma precios del catálogo, descuenta el stock de cada ítem y
+    guarda el pedido. Si algo falla, devuelve el stock ya descontado."""
     if con.execute("SELECT 1 FROM clientes WHERE id = ?", (datos.cliente_id,)).fetchone() is None:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
     try:
@@ -91,6 +93,7 @@ def _devolver(catalogo: Catalogo, descontados: list[tuple[int, int]]) -> None:
 
 @router.get("/{pedido_id}", response_model=Pedido)
 def obtener_pedido(pedido_id: int, con: Conexion):
+    """Un pedido con su estado y total. 404 si no existe."""
     fila = con.execute("SELECT id, cliente_id, estado, total FROM pedidos WHERE id = ?",
                        (pedido_id,)).fetchone()
     if fila is None:
@@ -100,6 +103,7 @@ def obtener_pedido(pedido_id: int, con: Conexion):
 
 @router.patch("/{pedido_id}/estado", response_model=Pedido)
 def cambiar_estado(pedido_id: int, cambio: CambioEstado, con: Conexion):
+    """Cambia el estado del pedido según TRANSICIONES; 409 si el cambio no está permitido."""
     fila = con.execute("SELECT estado FROM pedidos WHERE id = ?", (pedido_id,)).fetchone()
     if fila is None:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")

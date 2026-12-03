@@ -3,20 +3,48 @@
 Estrategia de fragmentación (chunking):
   - .py  → un fragmento por función o clase de primer nivel (usando ast).
   - .md  → un fragmento por sección (cada encabezado #, ##, ###).
-Cada fragmento guarda metadatos: ruta, tipo, nombre y líneas, para citar la fuente.
+  - .sql → un fragmento por CREATE TABLE (de CREATE TABLE hasta su ";"), con la tabla como nombre.
+Cada fragmento guarda metadatos: ruta, tipo, nombre y líneas, para citar la fuente, y `prueba`
+(si está en tests/), para que buscar.py pueda buscar solo en la implementación.
 
-Uso:  poetry run python rag/indexar.py
+Embeddings: OllamaEmbeddingFunction de Chroma (modelo nomic-embed-text), colección
+"codigo_ollama". buscar.py importa funcion_embeddings() y COLECCION de aquí, así que se usa la
+misma función al indexar y al buscar. Requiere Ollama corriendo: `ollama pull nomic-embed-text`.
+Variables opcionales: OLLAMA_URL (http://localhost:11434) y OLLAMA_EMBED_MODEL.
+
+Uso:  poetry run python rag/indexar.py                    # completo
+      poetry run python rag/indexar.py app/db.py docs/x.md  # incremental: solo esos archivos
+      poetry run python rag/indexar.py --ultimo-commit      # incremental: lo del último commit
 """
 import ast
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 import chromadb
+from chromadb.utils.embedding_functions import OllamaEmbeddingFunction
 
 RAIZ = Path(__file__).resolve().parent.parent
-IGNORAR = {".venv", ".git", "data", ".chroma", "logs", "__pycache__", ".pytest_cache", ".ruff_cache"}
-COLECCION = "codigo"
+# Se compara con cada parte de la ruta, así que sirve tanto para carpetas como para archivos.
+# .tools: node/npm local (ruido). bitacora.md: diario del curso; habla de todo y tapa al código.
+IGNORAR = {".venv", ".git", "data", ".chroma", "logs", "__pycache__", ".pytest_cache", ".ruff_cache",
+           ".tools", "bitacora.md"}
+COLECCION = "codigo_ollama"  # "codigo" era la de la función por defecto (all-MiniLM-L6-v2)
+
+
+def funcion_embeddings() -> OllamaEmbeddingFunction:
+    """La función de embeddings del índice. Indexar y buscar deben usar exactamente esta."""
+    return OllamaEmbeddingFunction(
+        url=os.environ.get("OLLAMA_URL", "http://localhost:11434"),
+        model_name=os.environ.get("OLLAMA_EMBED_MODEL", "nomic-embed-text"),
+        timeout=300)  # al indexar se mandan todos los fragmentos en una sola llamada
+
+# CREATE TABLE [IF NOT EXISTS] nombre ( ... );  → grupo "tabla"; termina en el primer ";"
+RE_CREATE_TABLE = re.compile(
+    r"^[ \t]*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"`\[]?(?P<tabla>\w+)[^;]*;",
+    re.IGNORECASE | re.MULTILINE)
 
 
 def fragmentos_python(ruta: Path) -> list[dict]:
@@ -54,39 +82,120 @@ def fragmentos_markdown(ruta: Path) -> list[dict]:
     return salida
 
 
+def fragmentos_sql(ruta: Path) -> list[dict]:
+    texto = ruta.read_text(encoding="utf-8")
+    salida = []
+    for m in RE_CREATE_TABLE.finditer(texto):
+        inicio = texto.count("\n", 0, m.start()) + 1
+        salida.append({"texto": m.group(0).strip(), "nombre": m.group("tabla"), "tipo": "sql",
+                       "inicio": inicio, "fin": inicio + m.group(0).count("\n")})
+    return salida
+
+
+EXTENSIONES = {".py": fragmentos_python, ".md": fragmentos_markdown, ".sql": fragmentos_sql}
+METADATOS = ("ruta", "nombre", "tipo", "inicio", "fin", "prueba")
+
+
+def indexable(rel: Path) -> bool:
+    """Si un archivo (ruta relativa a la raíz) entra en el índice: extensión conocida y fuera de IGNORAR."""
+    return rel.suffix in EXTENSIONES and not (IGNORAR & set(rel.parts))
+
+
+def fragmentos_de(rel: Path) -> list[dict]:
+    """Fragmentos de un archivo, con sus metadatos de ruta y `prueba`."""
+    partes = EXTENSIONES[rel.suffix](RAIZ / rel)
+    for p in partes:
+        p["ruta"] = rel.as_posix()
+        p["prueba"] = rel.parts[0] == "tests"  # para poder buscar solo en la implementación
+    return partes
+
+
 def recorrer() -> list[dict]:
     todos = []
     for ruta in sorted(RAIZ.rglob("*")):
-        if IGNORAR & set(ruta.relative_to(RAIZ).parts) or not ruta.is_file():
-            continue
-        if ruta.suffix == ".py":
-            partes = fragmentos_python(ruta)
-        elif ruta.suffix == ".md":
-            partes = fragmentos_markdown(ruta)
-        else:
-            continue
-        for p in partes:
-            p["ruta"] = ruta.relative_to(RAIZ).as_posix()
-        todos.extend(partes)
+        rel = ruta.relative_to(RAIZ)
+        if indexable(rel) and ruta.is_file():
+            todos.extend(fragmentos_de(rel))
     return todos
 
 
+LOTE = 32  # fragmentos por llamada a Ollama: pedidos más chicos, menos riesgo de timeout
+
+
+def _agregar(col, fragmentos: list[dict]) -> None:
+    for i in range(0, len(fragmentos), LOTE):
+        lote = fragmentos[i:i + LOTE]
+        col.add(
+            ids=[f"{f['ruta']}:{f['inicio']}" for f in lote],
+            documents=[f"# {f['ruta']} · {f['nombre']}\n{f['texto']}" for f in lote],
+            metadatas=[{k: f[k] for k in METADATOS} for f in lote],
+        )
+
+
 def indexar() -> int:
+    """Reindexado completo, sin fragmentos huérfanos. Arma una colección nueva aparte y solo al
+    terminar reemplaza a la anterior: si Ollama falla a mitad, el índice anterior sigue intacto."""
     fragmentos = recorrer()
-    assert fragmentos, "No se encontraron archivos .py ni .md para indexar"
+    assert fragmentos, "No se encontraron archivos .py, .md ni .sql para indexar"
     cliente = chromadb.PersistentClient(path=str(RAIZ / ".chroma"))
-    # Reindexado completo: borra y vuelve a crear (simple y sin fragmentos huérfanos)
+    temporal = f"{COLECCION}_nueva"
+    if temporal in [c.name for c in cliente.list_collections()]:
+        cliente.delete_collection(temporal)  # restos de un intento anterior que falló
+    col = cliente.create_collection(temporal, embedding_function=funcion_embeddings(),
+                                    metadata={"hnsw:space": "cosine"})
+    try:
+        _agregar(col, fragmentos)
+    except Exception:
+        cliente.delete_collection(temporal)
+        raise
     if COLECCION in [c.name for c in cliente.list_collections()]:
         cliente.delete_collection(COLECCION)
-    col = cliente.create_collection(COLECCION, metadata={"hnsw:space": "cosine"})
-    col.add(
-        ids=[f"{f['ruta']}:{f['inicio']}" for f in fragmentos],
-        documents=[f"# {f['ruta']} · {f['nombre']}\n{f['texto']}" for f in fragmentos],
-        metadatas=[{k: f[k] for k in ("ruta", "nombre", "tipo", "inicio", "fin")} for f in fragmentos],
-    )
+    col.modify(name=COLECCION)
     return len(fragmentos)
 
 
+def indexar_archivos(rutas: list[str]) -> tuple[int, int]:
+    """Reindexado incremental: por cada archivo, borra sus fragmentos y, si todavía existe y es
+    indexable, agrega los nuevos (un archivo borrado solo pierde sus fragmentos).
+    Devuelve (archivos reindexados, fragmentos agregados). Si no hay índice, o si cambió este
+    mismo archivo (la fragmentación pudo cambiar), hace el reindexado completo."""
+    rels = sorted({Path(r) for r in rutas if r.strip()})
+    if Path("rag/indexar.py") in rels:
+        return -1, indexar()
+    cliente = chromadb.PersistentClient(path=str(RAIZ / ".chroma"))
+    if COLECCION not in [c.name for c in cliente.list_collections()]:
+        return -1, indexar()
+    col = cliente.get_collection(COLECCION, embedding_function=funcion_embeddings())
+    archivos = agregados = 0
+    for rel in rels:
+        if rel.suffix not in EXTENSIONES:
+            continue
+        col.delete(where={"ruta": rel.as_posix()})
+        archivos += 1
+        if indexable(rel) and (RAIZ / rel).is_file():
+            nuevos = fragmentos_de(rel)
+            _agregar(col, nuevos)
+            agregados += len(nuevos)
+    return archivos, agregados
+
+
+def archivos_ultimo_commit() -> list[str]:
+    """Archivos que cambió el último commit (incluye borrados y los dos lados de un renombre)."""
+    salida = subprocess.run(["git", "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "HEAD"],
+                            cwd=RAIZ, capture_output=True, text=True, check=True).stdout
+    return salida.splitlines()
+
+
 if __name__ == "__main__":
-    n = indexar()
-    print(f"✅ {n} fragmentos indexados en .chroma/ (colección '{COLECCION}')", file=sys.stderr)
+    args = sys.argv[1:]
+    if not args:
+        n = indexar()
+        print(f"✅ {n} fragmentos indexados en .chroma/ (colección '{COLECCION}')", file=sys.stderr)
+        sys.exit(0)
+    rutas = archivos_ultimo_commit() if args == ["--ultimo-commit"] else args
+    archivos, n = indexar_archivos(rutas)
+    if archivos == -1:
+        print(f"✅ reindexado completo: {n} fragmentos (colección '{COLECCION}')", file=sys.stderr)
+    else:
+        print(f"✅ incremental: {archivos} archivos, {n} fragmentos nuevos "
+              f"(colección '{COLECCION}')", file=sys.stderr)

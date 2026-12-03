@@ -2,6 +2,7 @@
 import logging
 import sys
 from pathlib import Path
+from typing import Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -15,11 +16,15 @@ mcp = MCPServer("cafe-contexto",
 
 
 @mcp.tool()
-def buscar_codigo(consulta: str, cantidad: int = 4) -> list[dict]:
-    """Busca por significado en el código y docs del proyecto. Devuelve ruta, líneas y fragmento."""
+def buscar_codigo(consulta: str, cantidad: int = 4, solo_codigo: bool = False,
+                  tipo: Literal["python", "markdown", "sql"] | None = None) -> list[dict]:
+    """Busca por significado en el código y docs del proyecto. Devuelve ruta, líneas y fragmento.
+    tipo="python" busca solo en código; "markdown", solo en documentación; "sql", solo en las
+    tablas del esquema (columnas y restricciones); sin tipo, en todo.
+    Con solo_codigo=True deja fuera docs y tests: úsalo para "¿dónde está implementado...?"."""
     try:
-        return buscar(consulta, n=max(1, min(cantidad, 8)))
-    except RuntimeError as e:
+        return buscar(consulta, n=max(1, min(cantidad, 8)), solo_codigo=solo_codigo, tipo=tipo)
+    except (RuntimeError, ValueError) as e:
         raise ToolError(str(e)) from e
 
 

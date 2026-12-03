@@ -15,6 +15,7 @@ WHERE p.activo = 1
 
 @router.get("", response_model=list[Producto])
 def listar_productos(con: Conexion, categoria: str | None = None):
+    """Menú: productos activos con categoría, precio y stock. Se puede filtrar por categoría."""
     if categoria:
         filas = con.execute(SQL_BASE + " AND c.nombre = ? ORDER BY p.id", (categoria,)).fetchall()
     else:
@@ -24,6 +25,7 @@ def listar_productos(con: Conexion, categoria: str | None = None):
 
 @router.get("/{producto_id}", response_model=Producto)
 def obtener_producto(producto_id: int, con: Conexion):
+    """Un producto activo del menú con su precio y stock. 404 si no existe o está inactivo."""
     fila = con.execute(SQL_BASE + " AND p.id = ?", (producto_id,)).fetchone()
     if fila is None:
         raise HTTPException(status_code=404, detail="Producto no encontrado")

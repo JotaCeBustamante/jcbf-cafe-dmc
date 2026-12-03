@@ -16,7 +16,8 @@ def ruta_db() -> Path:
 
 
 def get_conexion() -> Iterator[sqlite3.Connection]:
-    """Dependencia de FastAPI: abre una conexión por petición y la cierra al final."""
+    """Dependencia de FastAPI: abre una conexión a SQLite por petición (filas como dict y
+    claves foráneas activas) y la cierra al final."""
     con = sqlite3.connect(ruta_db())
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")

@@ -99,5 +99,17 @@ El catálogo corre como servicio propio ([ADR-0003](docs/adr/0003-separar-catalo
   consulta_sql enmascara los emails. Todo queda en logs/auditoria.jsonl.
 
 - cafe-contexto: buscar_codigo(consulta) busca por significado en código y docs.
-  Úsalo ANTES de modificar algo que no sabes dónde está.
-- Reindexar tras cambios: `poetry run python rag/indexar.py`
+  Úsalo ANTES de modificar algo que no sabes dónde está. Con `tipo` se limita la búsqueda:
+  `"python"` (código), `"markdown"` (documentación) o `"sql"` (tablas de `db/*.sql`, un
+  fragmento por CREATE TABLE). `solo_codigo=True` busca en código sin tests.
+- Reindexar tras cambios: `poetry run python rag/indexar.py` (completo, ~2 min) o solo algunos
+  archivos: `poetry run python rag/indexar.py app/db.py docs/arquitectura.md` (incremental).
+- Reindexado automático: el hook `scripts/git-hooks/post-commit` reindexa, en segundo plano y
+  solo los archivos `.py`, `.md` y `.sql` del commit (se los pasa a `rag/indexar.py`). Si el
+  commit cambia `rag/indexar.py`, hace el reindexado completo. Salida en `logs/rag-indexar.log`.
+  Los hooks no se versionan dentro de `.git/`: instálalo una vez por clon con
+  `cp scripts/git-hooks/post-commit .git/hooks/post-commit` (en Git Bash; en PowerShell,
+  `Copy-Item scripts/git-hooks/post-commit .git/hooks/post-commit`). No corre en `git merge` ni
+  `git pull` (git no llama a post-commit ahí): después de esos, reindexa a mano.
+- El índice usa embeddings de Ollama (`nomic-embed-text`, colección `codigo_ollama`): indexar y
+  buscar necesitan Ollama corriendo en `http://localhost:11434` (`ollama pull nomic-embed-text`).

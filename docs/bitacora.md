@@ -1938,7 +1938,7 @@ con el que probar.
   lo describe la documentación.
 
 ### 3. Permiso para correr pruebas y estilo con Poetry
-![Claude Code pide permiso para poetry run pytest y ruff](img/rag-3-permiso-poetry.png)
+*(Sin captura: el paso queda descrito abajo; el resultado de las pruebas se ve en la captura 4.)*
 
 - Después de editar, el agente corre `poetry run pytest -q; poetry run ruff check .` antes de
   dar la tarea por terminada, como piden `CLAUDE.md` y la sección 5 de `AGENTS.md`. Usa
@@ -1984,47 +1984,229 @@ con el que probar.
 |---|---|
 | 1. Llamada a `buscar_codigo` antes de modificar | ✅ `rag-1-buscar-codigo.png` |
 | 2. Resultados y primera edición | ✅ `rag-2-resultados-y-edicion.png` |
-| 3. Permiso para `poetry run pytest` y `ruff` | ⚠️ Falta guardar `rag-3-permiso-poetry.png` |
+| 3. Permiso para `poetry run pytest` y `ruff` | 📝 Solo texto (no se guardó la captura); el resultado está en la 4 |
 | 4. Resumen y pruebas | ✅ `rag-4-resumen-pruebas.png` |
 
-## Demo de RAG con `cafe-contexto` · 2026-12-02
-Tarea que se le dio al agente: agregar `GET /productos/{producto_id}/disponible?cantidad=N`,
-que responde `{"disponible": true/false, "stock": X}`. Primero debía usar `buscar_codigo` para
-ubicar el catálogo y sus pruebas, y después `cafe-db` para elegir un producto con poco stock
-con el que probar.
+## Evaluación de `rag/buscar.py`: acierto@1 y acierto@3 · 2026-12-02
 
-### 1. El agente busca antes de tocar código
-![El agente llama a buscar_codigo antes de modificar nada](img/rag-1-buscar-codigo.png)
+Evidencia de **Utilidad** del RAG. Seis preguntas sobre el proyecto (3 en español, 3 en inglés),
+cada una con el archivo que debería salir. Se corrió `buscar(pregunta, n=3)` de `rag/buscar.py`
+sobre el índice actual (`.chroma`, colección `codigo`).
 
-- Antes de leer o editar archivos, el agente llama dos veces a `cafe-contexto [buscar_codigo]`
-  (la tarea pedía encontrar el catálogo y las pruebas) y después a `cafe-db [consulta_sql]`. Es el
-  orden que pide `AGENTS.md`: buscar con `buscar_codigo` antes de modificar algo que no se sabe
-  dónde está.
-- Claude Code pide aprobación para `mcp__cafe-contexto__buscar_codigo` porque es una
-  herramienta nueva y todavía no está en la lista de permitidas del proyecto.
+- **acierto@1** = preguntas con el archivo correcto en primer lugar / total.
+- **acierto@3** = preguntas con el archivo correcto entre los 3 primeros / total.
 
-### 2. Qué encontró y primera edición
-![Resultado de buscar_codigo y consulta_sql, y edición de app/modelos.py](img/rag-2-resultados-y-edicion.png)
+| # | Idioma | Pregunta | Archivo esperado | 1.º resultado | @1 | @3 |
+|---|--------|----------|------------------|---------------|----|----|
+| 1 | es | ¿Dónde se devuelve el stock al catálogo si falla la creación de un pedido? | `app/pedidos.py` | `docs/bitacora.md` (Riesgos que trae la decisión) | ✗ | ✗ |
+| 2 | es | ¿Cómo se abre la conexión a la base de datos SQLite? | `app/db.py` | `docs/bitacora.md` (Esquema propuesto…) | ✗ | ✗ |
+| 3 | es | ¿Qué endpoint lista los pedidos que ha hecho un cliente? | `app/clientes.py` | `docs/bitacora.md` (Endpoint `GET /clientes/{id}/pedidos`) | ✗ | ✗ |
+| 4 | en | Where is product stock decreased when an order is placed? | `app/catalogo.py` | `.tools/node/node_modules/npm/.../semver/README.md` | ✗ | ✗ |
+| 5 | en | How does the orders service call the catalog service over HTTP? | `app/catalogo_cliente.py` | `app/catalogo_cliente.py` (`get_catalogo`) | ✓ | ✓ |
+| 6 | en | Which tool masks customer emails in SQL queries? | `mcp_servers/db_server.py` | `docs/bitacora.md` (Máscara de emails…) | ✗ | ✗ |
 
-- **Resultado de `buscar_codigo`:** el catálogo está en `app/catalogo.py`, un solo archivo con
-  las reglas en el router. Con eso el agente va directo a ese archivo y a `tests/test_api.py`
-  (líneas 218-253) sin recorrer el repositorio.
-- **Resultado de `consulta_sql`:** el producto con menos stock es *Torta de chocolate* (id 8,
-  stock 20). Es el que el agente elige para probar.
-- **Después de buscar:** lee `catalogo.py`, busca en `tests/` cómo están escritas las pruebas
-  (`descontar`, `def test_`, fixtures) y en `app/modelos.py` cómo están definidos los modelos.
-  Recién entonces edita: agrega un modelo `Disponibilidad` en `app/modelos.py` (5 líneas).
-- **Lo que encontró no coincide con `AGENTS.md`.** La sección 4 describe un módulo
-  `app/catalogo/` con `router.py`, `servicio.py` y `repositorio.py`, pero en el repositorio solo
-  existe `app/catalogo.py`. `buscar_codigo` encontró el código como está de verdad, no como
-  lo describe la documentación. Queda pendiente corregir `AGENTS.md` o hacer la separación en
-  módulos que pide la ADR-0002.
+| Idioma | acierto@1 | acierto@3 |
+|--------|-----------|-----------|
+| Español | 0/3 (0 %) | 0/3 (0 %) |
+| Inglés | 1/3 (33 %) | 1/3 (33 %) |
+| **Total** | **1/6 (17 %)** | **1/6 (17 %)** |
 
-### 3. Permiso para correr pruebas y estilo con Poetry
-![Claude Code pide permiso para poetry run pytest y ruff](img/rag-3-permiso-poetry.png)
+**¿En qué idioma acierta más?** En inglés (1 de 3 contra 0 de 3). Con 3 preguntas por idioma la
+diferencia es de una sola pregunta, así que no alcanza para concluir nada sobre el idioma. Los
+fallos tienen otras causas:
 
-- Después de editar, el agente corre `poetry run pytest -q; poetry run ruff check .` antes de
-  dar la tarea por terminada, como piden `CLAUDE.md` y la sección 5 de `AGENTS.md`. Usa
-  Poetry y no `pip` ni `python` directo.
-- Claude Code pide permiso porque es un comando de PowerShell. La opción 2 lo deja permitido
-  para este proyecto y así no se vuelve a preguntar.
+- **La bitácora le gana al código.** En 4 de los 5 fallos el primer resultado es una sección de
+  `docs/bitacora.md` que *habla* del tema correcto (la compensación, el endpoint, la máscara),
+  pero no es el archivo que se buscaba. Las preguntas en español se parecen más a la bitácora,
+  que está escrita en español, que al código, que tiene nombres cortos y pocos comentarios.
+- **El índice tiene ruido.** `rag/indexar.py` no ignoraba `.tools/`, así que se indexó la
+  documentación de npm (`.tools/node/node_modules/...`). En la pregunta 4 los tres
+  resultados son de npm, con distancias de 0,77 a 0,81.
+- **El modelo de embeddings.** Chroma usa por defecto `all-MiniLM-L6-v2`, que está entrenado en
+  inglés. Las preguntas en inglés se acercan mejor a los identificadores del código
+  (`get_catalogo`), y las preguntas en español se acercan mejor a la prosa en español.
+
+### Segunda medición: sin `.tools/` ni `docs/bitacora.md` en el índice
+
+Se agregaron `.tools` y `bitacora.md` a `IGNORAR` en `rag/indexar.py` y se reindexó con
+`poetry run python rag/indexar.py`: quedan 175 fragmentos (`tests` 84, `app` 30, `docs` 21,
+`mcp_servers` 21, `AGENTS.md` 8, `rag` 5, `scripts` 3, `CLAUDE.md` 2, `ui` 1). Mismas 6 preguntas.
+
+| # | Idioma | Archivo esperado | 1.º resultado ahora | @1 | @3 |
+|---|--------|------------------|---------------------|----|----|
+| 1 | es | `app/pedidos.py` | `docs/adr/0003-…` (Consecuencias); `app/pedidos.py` (`_devolver`) sale 3.º | ✗ | ✓ |
+| 2 | es | `app/db.py` | `AGENTS.md` (1. Qué es el sistema) | ✗ | ✗ |
+| 3 | es | `app/clientes.py` | `AGENTS.md` (6. Glosario) | ✗ | ✗ |
+| 4 | en | `app/catalogo.py` | `app/modelos.py` (`Producto`) | ✗ | ✗ |
+| 5 | en | `app/catalogo_cliente.py` | `app/catalogo_cliente.py` (`get_catalogo`) | ✓ | ✓ |
+| 6 | en | `mcp_servers/db_server.py` | `tests/test_db_server.py` (pruebas de la máscara, los 3 primeros) | ✗ | ✗ |
+
+| Idioma | acierto@1 antes → ahora | acierto@3 antes → ahora |
+|--------|-------------------------|-------------------------|
+| Español | 0/3 → 0/3 | 0/3 → 1/3 (33 %) |
+| Inglés | 1/3 → 1/3 | 1/3 → 1/3 |
+| **Total** | **1/6 → 1/6 (17 %)** | **1/6 → 2/6 (33 %)** |
+
+- Desapareció el ruido de npm: la pregunta 4 ahora devuelve código del proyecto (`Producto`,
+  `StockInsuficiente`), aunque todavía no `app/catalogo.py`.
+- Sin la bitácora, las preguntas en español caen en `AGENTS.md` y en las ADR, que también son
+  prosa en español. Solo la pregunta 1 encuentra el código (`_devolver`) entre los 3 primeros.
+- Las pruebas compiten con el código: son 84 de los 175 fragmentos y tienen nombres descriptivos
+  (`test_consulta_sql_enmascara_emails`), así que le ganan a `db_server.py` en la pregunta 6.
+- Por idioma, el empate es en acierto@3 (1/3 cada uno); en acierto@1 sigue ganando el inglés por una
+  pregunta. Con 3 preguntas por idioma no hay diferencia clara.
+
+Siguientes mejoras posibles: filtrar por `tipo == "python"` y excluir `tests/` cuando la pregunta
+pide dónde está implementado algo, agregar docstrings en español a las funciones de `app/`, o usar
+un modelo multilingüe (por ejemplo `paraphrase-multilingual-MiniLM-L12-v2`).
+
+### Tercera medición: búsqueda solo en código y docstrings en español
+
+Dos cambios, medidos por separado con las mismas 6 preguntas:
+
+1. **Búsqueda solo en código.** `rag/indexar.py` guarda un metadato `prueba` (si el fragmento
+   está en `tests/`). `buscar(..., solo_codigo=True)` filtra en Chroma con
+   `{"tipo": "python", "prueba": False}`, así que deja fuera docs y pruebas. Se usa con
+   `poetry run python rag/buscar.py --codigo "pregunta"` y desde el MCP con
+   `buscar_codigo(consulta, solo_codigo=True)`. Pruebas en `tests/test_rag.py`.
+2. **Docstrings en español** en las funciones de `app/` que no tenían (endpoints de pedidos,
+   clientes y catálogo, `salud`, excepciones y métodos de `Catalogo`). Describen lo que hace cada
+   función; no copian las preguntas de la prueba.
+
+| Medición | acierto@1 es | acierto@1 en | **acierto@1** | acierto@3 es | acierto@3 en | **acierto@3** |
+|----------|--------------|--------------|---------------|--------------|--------------|---------------|
+| Normal, sin docstrings | 0/3 | 1/3 | **1/6** | 1/3 | 1/3 | **2/6** |
+| Solo código, sin docstrings | 1/3 | 2/3 | **3/6** | 1/3 | 2/3 | **3/6** |
+| Normal, con docstrings | 0/3 | 1/3 | **1/6** | 1/3 | 1/3 | **2/6** |
+| Solo código, con docstrings | 1/3 | 2/3 | **3/6 (50 %)** | 1/3 | 2/3 | **3/6 (50 %)** |
+
+Resultado por pregunta con solo código (igual con y sin docstrings):
+
+| # | Idioma | Archivo esperado | 1.º resultado | @1 | @3 |
+|---|--------|------------------|---------------|----|----|
+| 1 | es | `app/pedidos.py` | `app/pedidos.py` (`_devolver`) | ✓ | ✓ |
+| 2 | es | `app/db.py` | `mcp_servers/db_server.py` (`_conectar`) | ✗ | ✗ |
+| 3 | es | `app/clientes.py` | `mcp_servers/db_server.py` (`analizar_ventas`); 2.º `app/pedidos.py` (`listar_por_cliente`) | ✗ | ✗ |
+| 4 | en | `app/catalogo.py` | `app/catalogo_cliente.py` (`StockInsuficiente`) | ✗ | ✗ |
+| 5 | en | `app/catalogo_cliente.py` | `app/catalogo_cliente.py` (`get_catalogo`) | ✓ | ✓ |
+| 6 | en | `mcp_servers/db_server.py` | `mcp_servers/db_server.py` (`_enmascarar`) | ✓ | ✓ |
+
+- **El filtro es lo que más ayuda:** acierto@1 sube de 1/6 a 3/6. Al quitar ADR, `AGENTS.md` y
+  pruebas, el código correcto sube al primer lugar en las preguntas 1 y 6.
+- **Los docstrings no movieron ninguna métrica.** El modelo `all-MiniLM-L6-v2` está entrenado en
+  inglés, así que acercar el texto en español a una pregunta en español le cuesta. Las preguntas 2
+  y 3 siguen sin encontrar `get_conexion` ni `pedidos_del_cliente`.
+- **Las respuestas equivocadas son razonables:** `_conectar` de `db_server.py` también abre
+  SQLite, y `listar_por_cliente` es la función que hace la consulta que usa `pedidos_del_cliente`.
+  La pregunta 4 encuentra el lado de pedidos (`StockInsuficiente`) y no el endpoint
+  `descontar_stock` del catálogo.
+- **Idioma:** con solo código, el inglés acierta 2/3 y el español 1/3. Con 3 preguntas por idioma,
+  la diferencia sigue siendo de una sola pregunta.
+
+Siguiente paso: probar un modelo multilingüe (por ejemplo `paraphrase-multilingual-MiniLM-L12-v2`),
+que es lo único de esta lista que ataca el problema del idioma.
+
+### Cuarta medición: embeddings de Ollama (`nomic-embed-text`) contra MiniLM
+
+`rag/indexar.py` y `rag/buscar.py` usan ahora `OllamaEmbeddingFunction` de Chroma con el modelo
+`nomic-embed-text` (768 dimensiones, servidor local en `http://localhost:11434`), en una colección
+nueva: `codigo_ollama`. La función se define una sola vez, en `funcion_embeddings()` de
+`indexar.py`, y `buscar.py` la importa junto con `COLECCION`: así no pueden quedar distintas al
+indexar y al buscar. La colección `codigo` (MiniLM) queda en `.chroma/` como estaba.
+
+Mismas 6 preguntas del ejercicio 5.1, sobre el mismo conjunto de fragmentos (207: sin `.tools/`
+ni la bitácora, con docstrings y con las tablas de `db/schema.sql`). Indexar con Ollama tardó
+1 min 47 s en esta máquina; con MiniLM, unos segundos.
+
+| Medición | acierto@1 es | acierto@1 en | **acierto@1** | acierto@3 es | acierto@3 en | **acierto@3** |
+|----------|--------------|--------------|---------------|--------------|--------------|---------------|
+| MiniLM, normal | 0/3 | 1/3 | **1/6 (17 %)** | 1/3 | 1/3 | **2/6 (33 %)** |
+| Ollama, normal | 2/3 | 1/3 | **3/6 (50 %)** | 3/3 | 1/3 | **4/6 (67 %)** |
+| MiniLM, solo código | 1/3 | 2/3 | **3/6 (50 %)** | 1/3 | 2/3 | **3/6 (50 %)** |
+| Ollama, solo código | 3/3 | 3/3 | **6/6 (100 %)** | 3/3 | 3/3 | **6/6 (100 %)** |
+
+Primer resultado por pregunta:
+
+| # | Idioma | Esperado | MiniLM, normal | Ollama, normal | Ollama, solo código |
+|---|--------|----------|----------------|----------------|---------------------|
+| 1 | es | `app/pedidos.py` | ADR-0003 (Consecuencias) | ADR-0003 (Consecuencias); `_devolver` 2.º | `_devolver` ✓ |
+| 2 | es | `app/db.py` | `AGENTS.md` (1. Qué es el sistema) | `get_conexion` ✓ | `get_conexion` ✓ |
+| 3 | es | `app/clientes.py` | `AGENTS.md` (6. Glosario) | `pedidos_del_cliente` ✓ | `pedidos_del_cliente` ✓ |
+| 4 | en | `app/catalogo.py` | `app/modelos.py` (`Producto`) | `tests/test_api.py` (`test_devolver_stock`) | `devolver_stock` ✓ (`descontar_stock` 2.º) |
+| 5 | en | `app/catalogo_cliente.py` | `get_catalogo` ✓ | `get_catalogo` ✓ | `get_catalogo` ✓ |
+| 6 | en | `mcp_servers/db_server.py` | `tests/test_db_server.py` | `tests/test_db_server.py` | `_autorizador` ✓ (`consulta_sql` 2.º) |
+
+- **Ollama es claramente mejor:** acierto@1 sube de 1/6 a 3/6 sin filtro y de 3/6 a 6/6 con
+  solo código. Las preguntas 2 y 3, que MiniLM nunca encontró, ahora salen primeras incluso sin
+  filtro: el modelo entiende el español.
+- **Cambió el idioma que gana.** Con MiniLM acertaba más en inglés; con Ollama, sin filtro, el
+  español acierta 2/3 en @1 y 3/3 en @3, y el inglés 1/3. Los fallos en inglés sin filtro son por
+  las pruebas (`tests/`), que describen lo mismo con nombres muy claros; con solo código empatan
+  3/3.
+- **La métrica cuenta archivos, no funciones.** En la pregunta 4 el primero es `devolver_stock`
+  (mismo archivo, función contraria; `descontar_stock` sale 2.º) y en la 6 es `_autorizador`, no
+  `_enmascarar` (que no sale entre los 3). Por archivo es acierto; por función serían 4/6.
+- **Costo:** depende de tener Ollama corriendo para indexar y para buscar (también el MCP
+  `cafe-contexto`), y reindexar pasa de segundos a casi 2 minutos.
+- La pregunta del esquema, «¿qué columnas tiene un pedido?», sin filtro sigue sin traer la tabla
+  `pedidos` entre los 3 primeros; con `tipo="sql"` sí.
+
+## Evidencias S5: índice, búsqueda, servidores MCP y máquina limpia · 2026-12-02
+
+Las evidencias de esta sección son salida de terminal copiada tal cual, no capturas de pantalla.
+
+### 1. Salida de `indexar.py` y búsquedas · 22:55
+Reindexado completo, reindexado incremental de dos archivos y dos búsquedas sobre el índice de
+Ollama (`codigo_ollama`):
+
+```text
+$ poetry run python rag/indexar.py
+✅ 220 fragmentos indexados en .chroma/ (colección 'codigo_ollama')
+(117 s)
+$ poetry run python rag/indexar.py app/db.py docs/arquitectura.md
+✅ incremental: 2 archivos, 7 fragmentos nuevos (colección 'codigo_ollama')
+(31 s)
+$ poetry run python rag/buscar.py --codigo "¿Qué endpoint lista los pedidos que ha hecho un cliente?"
+0.234  app/clientes.py:21-25  (pedidos_del_cliente)
+0.268  app/pedidos.py:29-34  (listar_por_cliente)
+0.320  app/pedidos.py:94-101  (obtener_pedido)
+$ poetry run python rag/buscar.py --hibrido --tipo sql "¿qué columnas tiene un pedido?"
+0.390  db/schema.sql:26-33  (pedidos)  [ambos: pedido]
+0.426  db/schema.sql:35-41  (detalle_pedido)  [ambos: pedido]
+0.469  db/schema.sql:11-18  (productos)  [semantico: ]
+```
+
+- El completo indexa 220 fragmentos (`.py`, `.md` y las tablas de `db/schema.sql`) en casi
+  2 minutos. El incremental rehace solo los archivos que se le pasan.
+- La primera búsqueda (solo código) devuelve primero el endpoint correcto. La segunda (híbrida,
+  solo SQL) trae la tabla `pedidos` primero, porque sale tanto en la búsqueda semántica como en
+  la literal.
+- **Incidente durante esta evidencia (22:50):** el primer intento de reindexado completo falló
+  a mitad porque el proceso interno de Ollama dejó de responder (`connectex: No connection could
+  be made...`). Como `indexar()` borraba la colección antes de llenarla, el índice quedó vacío.
+  Se corrigió: ahora el reindexado completo arma la colección aparte (`codigo_ollama_nueva`) y
+  solo al terminar reemplaza a la anterior, y manda los fragmentos a Ollama en lotes de 32.
+  Pruebas nuevas en `tests/test_rag.py`. La salida de arriba es del segundo intento, ya con la
+  corrección.
+
+### 2. `/mcp` con los 3 servidores del proyecto · 22:48
+Equivalente en texto de `/mcp`: `claude mcp list` comprueba cada servidor y muestra si conecta.
+Solo se dejan los tres servidores del proyecto, y la ruta del repositorio se abrevia como `<repo>`:
+
+```text
+$ claude mcp list
+Checking MCP server health…
+
+cafe-archivos: <repo>\.venv\Scripts\python.exe <repo>\mcp_servers\fs_server.py - ✔ Connected
+cafe-db: <repo>\.venv\Scripts\python.exe <repo>\mcp_servers\db_server.py - ✔ Connected
+cafe-contexto: <repo>\.venv\Scripts\python.exe <repo>\mcp_servers\rag_server.py - ✔ Connected
+```
+
+- Los tres servidores conectan: `cafe-archivos` (leer y buscar archivos), `cafe-db` (consultas
+  a la base y pedidos vía API) y `cafe-contexto` (búsqueda en el código con el RAG).
+
+### 3. Demo de punta a punta
+Está en la sección «Demo de RAG con `cafe-contexto` · 2026-12-02» de esta bitácora: el agente
+busca con `buscar_codigo`, elige un dato con `cafe-db`, agrega
+`GET /productos/{id}/disponible` con 8 pruebas, y `pytest` y `ruff` pasan. Capturas
+`rag-1`, `rag-2` y `rag-4`; el paso 3 (permiso para Poetry) quedó solo en texto.

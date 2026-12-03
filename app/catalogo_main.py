@@ -12,4 +12,5 @@ app.include_router(catalogo.router)
 
 @app.get("/salud", tags=["sistema"])
 def salud():
+    """Comprobación de que el servicio está levantado."""
     return {"estado": "ok"}

@@ -15,18 +15,24 @@ class CatalogoNoDisponible(Exception):
 
 
 class ProductoNoEncontrado(Exception):
+    """El catálogo respondió 404: el producto no existe o está inactivo."""
+
     def __init__(self, producto_id: int):
         super().__init__(producto_id)
         self.producto_id = producto_id
 
 
 class StockInsuficiente(Exception):
+    """No hay stock suficiente del producto (el catálogo respondió 409)."""
+
     def __init__(self, producto_id: int):
         super().__init__(producto_id)
         self.producto_id = producto_id
 
 
 class Catalogo:
+    """Llamadas HTTP al servicio de catálogo: consultar producto, descontar y devolver stock."""
+
     def __init__(self, http: httpx.Client):
         self.http = http
 
@@ -53,10 +59,12 @@ class Catalogo:
         return self._esperar(self._pedir("GET", f"/productos/{producto_id}"), producto_id)
 
     def descontar(self, producto_id: int, cantidad: int) -> dict:
+        """Resta stock en el catálogo (POST /productos/{id}/descontar)."""
         r = self._pedir("POST", f"/productos/{producto_id}/descontar", json={"cantidad": cantidad})
         return self._esperar(r, producto_id)
 
     def devolver(self, producto_id: int, cantidad: int) -> dict:
+        """Suma de vuelta stock en el catálogo (POST /productos/{id}/devolver)."""
         r = self._pedir("POST", f"/productos/{producto_id}/devolver", json={"cantidad": cantidad})
         return self._esperar(r, producto_id)
 
