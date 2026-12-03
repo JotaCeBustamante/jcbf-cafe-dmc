@@ -2807,7 +2807,7 @@ version = "0.6.4"
 description = "The official Python client for Ollama."
 optional = false
 python-versions = ">=3.8"
-groups = ["main", "rag"]
+groups = ["rag"]
 files = [
     {file = "ollama-0.6.4-py3-none-any.whl", hash = "sha256:6e872dd8265841896c8db5c48509ce2b7eacc825ba09e2c973d5936be6fbc622"},
     {file = "ollama-0.6.4.tar.gz", hash = "sha256:7ebaf0f33155fb8386a08706e9ff24b0d05a31084300e57a8cc6f96f1e0cf0b6"},
@@ -5677,4 +5677,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "ba5460df3182c815c3e7d51afeeeea8bff8fd8cd6082d940e29e2180de38c220"
+content-hash = "5e052418d212828ed52bbe35a1cf4a5545fe92fa1f7bf9cadda59ffad0122f2a"
