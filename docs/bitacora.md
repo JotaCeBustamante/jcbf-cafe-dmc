@@ -8,9 +8,9 @@
 | [Sesión 2](#sesion-2) | 2026-11-22 | Esquema SQLite, API FastAPI, pantalla Streamlit, catálogo como servicio (ADR-0003) | Modelo de datos, Catálogo como servicio independiente, Checklist de la sesión 2 |
 | [Sesión 3](#sesion-3) | 2026-11-23 a 11-30 | Servidor MCP de archivos (`cafe-archivos`), MCP remoto por HTTP, MCP Inspector | Instalación del SDK, configuración, herramientas nuevas, Evidencias del taller MCP |
 | [Sesión 4](#sesion-4) | 2026-11-30 | Servidor MCP de base de datos (`cafe-db`) con seguridad en capas y auditoría | Consultas con `cafe-db`, máscara de emails, `anular_pedido`, Evidencias del taller `cafe-db` |
-| [Sesión 5](#sesion-5) | 2026-12-02 | RAG para código (`cafe-contexto`), embeddings con Ollama, índice incremental y hook | Demo de RAG, evaluación acierto@1/@3 (4 mediciones), Evidencias S5 |
+| [Sesión 5](#sesion-5) | 2026-12-02 | RAG para código (`cafe-contexto`), embeddings con Ollama, índice incremental y hook | Demo de punta a punta ([`demo.md`](demo.md)), evaluación acierto@1/@3 (4 mediciones), Evidencias S5 |
 
-La demo de RAG se subió en un commit titulado «Bitácora S4» (`35ececf`), pero su tema, el
+La demo de punta a punta se subió en un commit titulado «Bitácora S4» (`35ececf`), pero su tema, el
 servidor `cafe-contexto`, es de la sesión 5. Por eso está en S5.
 
 <a id="sesion-1"></a>
@@ -1931,11 +1931,27 @@ descontó el stock por HTTP en el catálogo.
 <a id="sesion-5"></a>
 ## Sesión 5 · 2026-12-02 · RAG para código
 
-## Demo de RAG con `cafe-contexto` · 2026-12-02
-Tarea que se le dio al agente: agregar `GET /productos/{producto_id}/disponible?cantidad=N`,
-que responde `{"disponible": true/false, "stock": X}`. Primero debía usar `buscar_codigo` para
-ubicar el catálogo y sus pruebas, y después `cafe-db` para elegir un producto con poco stock
-con el que probar.
+## Demo de punta a punta: RAG + MCP · 2026-12-02
+Demo final del proyecto como secuencia de capturas. También está aparte, en
+[`docs/demo.md`](demo.md).
+
+Prompt que recibió el agente:
+
+```text
+Tarea: agrega el endpoint GET /productos/{producto_id}/disponible?cantidad=N que responda {"disponible": true/false, "stock": X}.
+1) Usa buscar_codigo para encontrar dónde están el catálogo y las pruebas.
+2) Usa cafe-db para ver qué productos tienen poco stock y elige uno para probar.
+3) Implementa siguiendo AGENTS.md (SQL parametrizado, prueba nueva).
+4) Ejecuta poetry run pytest -q y muéstrame el resultado.
+```
+
+| Paso del prompt | Captura | Qué se ve |
+|---|---|---|
+| La tarea | 1 | El prompt tal cual, arriba de la captura |
+| 1) `buscar_codigo` | 1 | Dos llamadas a `cafe-contexto [buscar_codigo]` antes de tocar nada |
+| 2) `cafe-db`, poco stock | 1 y 2 | La llamada a `cafe-db [consulta_sql]` y su resultado: Torta de chocolate (id 8, stock 20) |
+| 3) Implementar según `AGENTS.md` | 2 y 4 | La edición de `app/modelos.py`, el SQL parametrizado y 8 pruebas nuevas |
+| 4) `pytest -q` | 4 | `121 passed` y ruff `All checks passed!` |
 
 ### 1. El agente busca antes de tocar código · 20:53
 ![El agente llama a buscar_codigo antes de modificar nada](img/rag-1-buscar-codigo.png)
@@ -2000,10 +2016,11 @@ con el que probar.
 | Elegir el dato de prueba | — | `cafe-db` le dio la torta (stock 20) y con eso armó los casos límite 19/20/21. |
 
 ### Pendientes
-- `AGENTS.md` (sección 4) y `docs/arquitectura.md` describen `app/catalogo/` y `app/pedidos/`
-  como módulos, pero el código sigue en archivos sueltos. Hay que corregir la documentación o
-  hacer la separación que pide la ADR-0002.
-- Reindexar con `poetry run python rag/indexar.py`.
+- ✅ *(Resuelto el 2026-12-02, commit `3551aca`.)* `AGENTS.md` (sección 4) y
+  `docs/arquitectura.md` describían `app/catalogo/` y `app/pedidos/` como módulos, pero el código
+  está en archivos sueltos. Ahora la documentación describe la estructura real.
+- ✅ *(Resuelto.)* Reindexar con `poetry run python rag/indexar.py`; desde entonces lo hace el hook
+  `post-commit`.
 
 ### Estado de las evidencias
 | Evidencia | Estado |
@@ -2242,7 +2259,8 @@ cafe-contexto: <repo>\.venv\Scripts\python.exe <repo>\mcp_servers\rag_server.py 
   a la base y pedidos vía API) y `cafe-contexto` (búsqueda en el código con el RAG).
 
 ### 3. Demo de punta a punta
-Está en la sección «Demo de RAG con `cafe-contexto` · 2026-12-02» de esta bitácora: el agente
+Está en la sección «Demo de punta a punta: RAG + MCP · 2026-12-02» de esta bitácora y en
+[`docs/demo.md`](demo.md): el agente
 busca con `buscar_codigo`, elige un dato con `cafe-db`, agrega
 `GET /productos/{id}/disponible` con 8 pruebas, y `pytest` y `ruff` pasan. Capturas
 `rag-1`, `rag-2` y `rag-4`; el paso 3 (permiso para Poetry) quedó solo en texto.
@@ -2318,5 +2336,5 @@ All checks passed!
 |---|---|
 | Salida de `indexar.py` y una búsqueda | ✅ Sección 1 (captura `s5-indexar.png` y texto de terminal) |
 | `/mcp` con 3 servidores | ✅ Sección 2 (captura `s5-mcp-3-servidores.png` y `claude mcp list`) |
-| Demo de punta a punta | ✅ Sección «Demo de RAG con `cafe-contexto`» (capturas `rag-1`, `rag-2`, `rag-4`; el paso 3 solo en texto) |
+| Demo de punta a punta | ✅ Sección «Demo de punta a punta» y [`docs/demo.md`](demo.md) (capturas `rag-1`, `rag-2`, `rag-4`; el paso 3 solo en texto) |
 | Prueba de máquina limpia | ✅ Sección 4 (todo pasa; `poetry install` necesita una ruta corta en Windows) |
